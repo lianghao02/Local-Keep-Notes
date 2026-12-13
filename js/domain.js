@@ -94,6 +94,7 @@
       } else if (/^(\[\s?\]|☐|[-*•])\s+/.test(cleaned)) {
         cleaned = cleaned.replace(/^(\[\s?\]|☐|[-*•])\s+/, '');
       }
+      if (!cleaned) continue;
       items.push({
         id: generateId('chk'),
         text: cleaned,
@@ -106,7 +107,12 @@
   function checklistToText(checklist) {
     const list = Array.isArray(checklist) ? checklist : [];
     return list
-      .map((item) => (item && typeof item.text === 'string' ? item.text.trim() : ''))
+      .map((item) => {
+        if (!item || typeof item.text !== 'string') return '';
+        const text = item.text.trim();
+        if (!text) return '';
+        return (item.done ? '[x] ' : '[ ] ') + text;
+      })
       .filter(Boolean)
       .join('\n');
   }

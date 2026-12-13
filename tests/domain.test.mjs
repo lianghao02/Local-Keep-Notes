@@ -190,7 +190,7 @@ test('待辦清單轉換、網址安全切片與垃圾桶軟刪除隔離', () =>
   assert.equal(items[0].done, false);
   assert.equal(items[1].text, '寄信');
   assert.equal(items[1].done, true);
-  assert.equal(DOMAIN.checklistToText(items), '買牛奶\n寄信\n一般事項');
+  assert.equal(DOMAIN.checklistToText(items), '[ ] 買牛奶\n[x] 寄信\n[ ] 一般事項');
 
   // 網址安全切片（自動剝除句尾標點、忽略 javascript:）
   const tokens = DOMAIN.tokenizeTextWithUrls('參考 https://example.com/path?a=1，以及 (https://test.org/abc)。別點 javascript:alert(1)');
@@ -287,4 +287,263 @@ test('工程契約：零外部 CDN、零行內事件與 style、SW 快取隔離�
     const full = path.join(ROOT, rel.replace(/^\.\//, ''));
     assert.equal(fs.existsSync(full), true, 'sw.js 宣告的快取檔案不存在：' + rel);
   }
+});
+
+test('F06：待辦清單與純文字兩次來回切換保留勾選、順序與特殊前綴', () => {
+  const initial = [
+    { id: 'c1', text: '一般項目', done: true },
+    { id: 'c2', text: '- 原文帶短橫線', done: false },
+    { id: 'c3', text: '[x] 原文帶方括號', done: false },
+    { id: 'c4', text: '* 已完成帶星號', done: true }
+  ];
+
+  const text1 = DOMAIN.checklistToText(initial);
+  assert.equal(
+    text1,
+    '[x] 一般項目\n[ ] - 原文帶短橫線\n[ ] [x] 原文帶方括號\n[x] * 已完成帶星號'
+  );
+
+  const round1 = DOMAIN.textToChecklist(text1);
+  const text2 = DOMAIN.checklistToText(round1);
+  const round2 = DOMAIN.textToChecklist(text2);
+
+  assert.deepEqual(
+    round2.map((item) => ({ text: item.text, done: item.done })),
+    initial.map((item) => ({ text: item.text, done: item.done }))
+  );
+});
+
+test('F01／F04 資料層：條件寫入樂觀鎖防覆蓋與匯出期間變更保護', async () => {
+  globalThis.KeepNotesConfig = CONFIG;
+  const NotesDB = require(path.join(ROOT, 'js', 'db.js'));
+  const db = new NotesDB();
+  db._enableMemoryFallback('unit-test');
+
+  const n1 = DOMAIN.createNoteRecord({ id: 'n_lock', title: 'v1', body: 'before', updatedAt: 1000 }, 1000);
+  await db.saveNote(n1);
+  assert.equal((await db.getNote('n_lock')).body, 'before');
+
+  // A 分頁更新為 v2
+  const n2 = Object.assign({}, n1, { body: 'afterA', updatedAt: 2000 });
+  const okA = await db.saveNoteConditional(n2, { expectedUpdatedAt: 1000, requireExisting: true });
+  assert.equal(okA.ok, true);
+
+  // B 分頁仍持 expectedUpdatedAt=1000 寫入，應觸發 stale 衝突且不得覆蓋
+  const nB = Object.assign({}, n1, { body: 'staleB', updatedAt: 2500 });
+  const conflictStale = await db.saveNoteConditional(nB, { expectedUpdatedAt: 1000, requireExisting: true });
+  assert.equal(conflictStale.ok, false);
+  assert.equal(conflictStale.conflict, 'stale');
+  assert.equal((await db.getNote('n_lock')).body, 'afterA');
+
+  // 移至垃圾桶後，條件寫入應回報 trashed 衝突，不靜默復活
+  await db.saveNote(Object.assign({}, n2, { deletedAt: 3000 }));
+  const conflictTrashed = await db.saveNoteConditional(
+    Object.assign({}, n2, { body: 'resurrect', updatedAt: 3500, deletedAt: null }),
+    { expectedUpdatedAt: 2000, requireExisting: true }
+  );
+  assert.equal(conflictTrashed.ok, false);
+  assert.equal(conflictTrashed.conflict, 'trashed');
+
+  // 永久刪除後，requireExisting 應回報 deleted 衝突
+  await db.deleteNote('n_lock');
+  const conflictDeleted = await db.saveNoteConditional(
+    Object.assign({}, n2, { updatedAt: 4000 }),
+    { expectedUpdatedAt: 2000, requireExisting: true }
+  );
+  assert.equal(conflictDeleted.ok, false);
+  assert.equal(conflictDeleted.conflict, 'deleted');
+
+  // 匯出期間若有新變更，markBackedUpIfUnchanged 不得清除待備份狀態
+  const metaSnap = await db.getBackupMeta();
+  await db.saveNote(DOMAIN.createNoteRecord({ id: 'n_during', title: '匯出期間新增' }, 5000));
+  const markDuring = await db.markBackedUpIfUnchanged(5001, metaSnap.dirtyChanges, metaSnap.lastChangedAt);
+  assert.equal(markDuring.clearedDirty, false);
+  assert.ok((await db.getBackupMeta()).dirtyChanges > 0);
+
+  // 無新變更時可正常標記為已備份
+  const metaSnap2 = await db.getBackupMeta();
+  const markClean = await db.markBackedUpIfUnchanged(5002, metaSnap2.dirtyChanges, metaSnap2.lastChangedAt);
+  assert.equal(markClean.clearedDirty, true);
+  assert.equal((await db.getBackupMeta()).dirtyChanges, 0);
+});
+
+test('F03：統一匯出與匯入 ZIP 檔數（999／1000 圖）及 UTF-8 容量邊界', async () => {
+  globalThis.JSZip = require(path.join(ROOT, 'vendor', 'jszip.min.js'));
+  globalThis.KeepNotesConfig = CONFIG;
+  globalThis.KeepNotesDomain = DOMAIN;
+  const BACKUP = require(path.join(ROOT, 'js', 'backup.js'));
+
+  const tinyPng = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' });
+
+  function makeImageDataset(imageCount) {
+    const notes = [];
+    const images = new Map();
+    const perNote = 24;
+    let idx = 0;
+    while (idx < imageCount) {
+      const metas = [];
+      for (let k = 0; k < perNote && idx < imageCount; k += 1, idx += 1) {
+        const imgId = 'img_lim_' + idx;
+        metas.push({ id: imgId, name: 'p' + idx + '.png', mime: 'image/png', size: tinyPng.size });
+        images.set(imgId, { id: imgId, mime: 'image/png', name: 'p' + idx + '.png', blob: tinyPng, thumbBlob: tinyPng });
+      }
+      notes.push(DOMAIN.createNoteRecord({
+        id: 'note_lim_' + notes.length,
+        title: '圖集 ' + notes.length,
+        images: metas,
+        updatedAt: 1000 + notes.length
+      }, 1000 + notes.length));
+    }
+    return {
+      async getAllNotes() { return notes; },
+      async getImage(id) { return images.get(id) || null; }
+    };
+  }
+
+  // 999 張圖 + 1 notes.json = 1,000 檔：匯出與匯入預覽皆應通過
+  const exp999 = await BACKUP.exportBackupZip(makeImageDataset(999));
+  assert.equal(exp999.imageCount, 999);
+  assert.equal(exp999.totalFileCount, 1000);
+  const buf999 = Buffer.from(await exp999.blob.arrayBuffer());
+  const insp999 = await BACKUP.inspectBackupZip(buf999, []);
+  assert.equal(insp999.foundImageCount, 999);
+
+  // 1,000 張圖 + 1 notes.json = 1,001 檔：匯出前直接拒絕，不產出同版拒收包
+  await assert.rejects(
+    () => BACKUP.exportBackupZip(makeImageDataset(1000)),
+    /超過單一備份安全上限/
+  );
+
+  // 含中文字之 UTF-8 容量邊界：恰好等於上限通過，上限 - 1（實際超 1 byte）匯出與匯入皆拒絕
+  const cnDb = {
+    async getAllNotes() {
+      return [
+        DOMAIN.createNoteRecord({
+          id: 'note_cn',
+          title: '繁體中文位元組測試',
+          body: '驗證 UTF-8 多位元組精確計算，避免誤用字串長度',
+          images: [{ id: 'img_cn_1', name: '中文圖.png', mime: 'image/png', size: tinyPng.size }],
+          updatedAt: 2000
+        }, 2000)
+      ];
+    },
+    async getImage(id) {
+      return id === 'img_cn_1'
+        ? { id: 'img_cn_1', mime: 'image/png', name: '中文圖.png', blob: tinyPng, thumbBlob: tinyPng }
+        : null;
+    }
+  };
+
+  const baseline = await BACKUP.exportBackupZip(cnDb);
+  const exactBytes = baseline.totalUncompressedBytes;
+
+  // 剛好等於上限：匯出與匯入都應通過
+  const exactExp = await BACKUP.exportBackupZip(cnDb, { limits: { maxUncompressedBytes: exactBytes } });
+  const exactBuf = Buffer.from(await exactExp.blob.arrayBuffer());
+  const exactInsp = await BACKUP.inspectBackupZip(exactBuf, [], { limits: { maxUncompressedBytes: exactBytes } });
+  assert.equal(exactInsp.plan.summary.addCount, 1);
+
+  // 超出 1 byte：匯出與匯入都應拒絕
+  await assert.rejects(
+    () => BACKUP.exportBackupZip(cnDb, { limits: { maxUncompressedBytes: exactBytes - 1 } }),
+    /超過單一備份安全上限/
+  );
+  await assert.rejects(
+    () => BACKUP.inspectBackupZip(exactBuf, [], { limits: { maxUncompressedBytes: exactBytes - 1 } }),
+    /超過安全上限/
+  );
+});
+
+test('F07：完整備份可補回本機遺失圖片，同時保留本機較新文字且不復活已刪圖片', async () => {
+  globalThis.JSZip = require(path.join(ROOT, 'vendor', 'jszip.min.js'));
+  globalThis.KeepNotesConfig = CONFIG;
+  globalThis.KeepNotesDomain = DOMAIN;
+  const BACKUP = require(path.join(ROOT, 'js', 'backup.js'));
+
+  const pngA = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 1])], { type: 'image/png' });
+  const pngB = new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 2])], { type: 'image/png' });
+
+  const fullNote = DOMAIN.createNoteRecord({
+    id: 'note_rep',
+    title: '原本標題',
+    body: '原本內容',
+    images: [
+      { id: 'img_a', name: 'a.png', mime: 'image/png', size: pngA.size },
+      { id: 'img_b', name: 'b.png', mime: 'image/png', size: pngB.size }
+    ],
+    updatedAt: 1000
+  }, 1000);
+
+  // 1) 產生完整備份包（含 img_a 與 img_b）
+  const fullSourceDb = {
+    async getAllNotes() { return [fullNote]; },
+    async getImage(id) {
+      if (id === 'img_a') return { id: 'img_a', mime: 'image/png', name: 'a.png', blob: pngA, thumbBlob: pngA };
+      if (id === 'img_b') return { id: 'img_b', mime: 'image/png', name: 'b.png', blob: pngB, thumbBlob: pngB };
+      return null;
+    }
+  };
+  const fullZip = await BACKUP.exportBackupZip(fullSourceDb);
+  const fullZipBuf = Buffer.from(await fullZip.blob.arrayBuffer());
+
+  // 2) 模擬本機已存在同 ID、同時間便箋，但缺 img_a 原檔（img_b 完整）
+  const localNotes = new Map([[fullNote.id, fullNote]]);
+  const localImages = new Map([
+    ['img_b', { id: 'img_b', mime: 'image/png', name: 'b.png', blob: pngB, thumbBlob: pngB }]
+  ]);
+  const targetDb = {
+    async getImage(id) { return localImages.get(id) || null; },
+    async putImage(rec) { localImages.set(rec.id, rec); },
+    async saveNotesBatch(list) {
+      for (const n of list) localNotes.set(n.id, n);
+    }
+  };
+  const fakeImgHelper = {
+    async processImageBlob(blob, name, id) {
+      return {
+        meta: { id, name, mime: blob.type, size: blob.size },
+        dbRecord: { id, name, mime: blob.type, blob, thumbBlob: blob }
+      };
+    }
+  };
+
+  const insp1 = await BACKUP.inspectBackupZip(fullZipBuf, Array.from(localNotes.values()), { db: targetDb });
+  assert.equal(insp1.plan.summary.addCount, 0);
+  assert.equal(insp1.plan.summary.updateCount, 0);
+  assert.equal(insp1.plan.summary.skipCount, 1);
+  assert.equal(insp1.repairImageCount, 1);
+  assert.deepEqual(insp1.repairImageIds, ['img_a']);
+
+  const res1 = await BACKUP.applyBackupPlan(insp1, targetDb, fakeImgHelper);
+  assert.equal(res1.repairedImages, 1);
+  assert.equal(res1.addedCount, 0);
+  assert.equal(res1.updatedCount, 0);
+  assert.ok(localImages.has('img_a'));
+  assert.equal(localNotes.get('note_rep').updatedAt, 1000);
+
+  // 3) 再匯入同一完整包：可補圖數為 0，不重複寫入
+  const inspRepeat = await BACKUP.inspectBackupZip(fullZipBuf, Array.from(localNotes.values()), { db: targetDb });
+  assert.equal(inspRepeat.repairImageCount, 0);
+
+  // 4) 本機文字較新且使用者已刪除 img_b、僅保留 img_a（但 img_a 缺原檔）：只補 img_a、不復活 img_b、不蓋本機新版文字
+  const newerLocalNote = DOMAIN.createNoteRecord({
+    id: 'note_rep',
+    title: '本機新版標題',
+    body: '本機新版內容',
+    images: [{ id: 'img_a', name: 'a.png', mime: 'image/png', size: pngA.size }],
+    updatedAt: 5000
+  }, 5000);
+  localNotes.set(newerLocalNote.id, newerLocalNote);
+  localImages.clear();
+
+  const inspNewer = await BACKUP.inspectBackupZip(fullZipBuf, Array.from(localNotes.values()), { db: targetDb });
+  assert.equal(inspNewer.plan.summary.skipCount, 1);
+  assert.deepEqual(inspNewer.repairImageIds, ['img_a']);
+
+  const resNewer = await BACKUP.applyBackupPlan(inspNewer, targetDb, fakeImgHelper);
+  assert.equal(resNewer.repairedImages, 1);
+  assert.equal(localImages.has('img_a'), true);
+  assert.equal(localImages.has('img_b'), false);
+  assert.equal(localNotes.get('note_rep').title, '本機新版標題');
+  assert.equal(localNotes.get('note_rep').updatedAt, 5000);
 });

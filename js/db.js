@@ -4,7 +4,39 @@
 (function (root) {
   'use strict';
 
-  const CONFIG = root.KeepNotesConfig;
+  const CONFIG = root.KeepNotesConfig || (typeof require === 'function' ? require('./config.js') : null);
+
+  function checkNoteConflict(current, options) {
+    if (!current) {
+      if (options.requireExisting) {
+        return { ok: false, conflict: 'deleted', current: null };
+      }
+      return null;
+    }
+    const isTrashed =
+      typeof current.deletedAt === 'number' &&
+      Number.isFinite(current.deletedAt) &&
+      current.deletedAt > 0;
+    if (!options.allowTrashed && isTrashed) {
+      return { ok: false, conflict: 'trashed', current };
+    }
+    if (
+      options.expectedUpdatedAt !== null &&
+      options.expectedUpdatedAt !== undefined &&
+      current.updatedAt !== options.expectedUpdatedAt
+    ) {
+      return { ok: false, conflict: 'stale', current };
+    }
+    return null;
+  }
+
+  function createConflictError(conflictResult) {
+    const err = new Error('偵測到便箋版本衝突（' + conflictResult.conflict + '）');
+    err.code = 'NOTE_CONFLICT';
+    err.conflict = conflictResult.conflict;
+    err.current = conflictResult.current;
+    return err;
+  }
 
   class NotesDatabase {
     constructor() {
@@ -91,17 +123,90 @@
       });
     }
 
-    async saveNote(note) {
+    async getNote(noteId) {
+      if (!noteId) return null;
       if (this.mode === 'memory') {
+        return this.memNotes.get(noteId) || null;
+      }
+      return this._runTx([CONFIG.STORES.NOTES], 'readonly', (tx, setResult) => {
+        const req = tx.objectStore(CONFIG.STORES.NOTES).get(noteId);
+        req.onsuccess = () => setResult(req.result || null);
+      });
+    }
+
+    async saveNote(note, options) {
+      const opts = options && typeof options === 'object' ? options : null;
+      const checkConflict = Boolean(opts && opts.checkConflict);
+
+      if (this.mode === 'memory') {
+        if (checkConflict) {
+          const current = this.memNotes.get(note.id) || null;
+          const conflict = checkNoteConflict(current, opts);
+          if (conflict) {
+            throw createConflictError(conflict);
+          }
+        }
         this.memNotes.set(note.id, note);
         await this.markDirty();
         return note;
       }
+
+      if (checkConflict) {
+        const outcome = await this._runTx(
+          [CONFIG.STORES.NOTES, CONFIG.STORES.META],
+          'readwrite',
+          (tx, setResult) => {
+            const noteStore = tx.objectStore(CONFIG.STORES.NOTES);
+            const metaStore = tx.objectStore(CONFIG.STORES.META);
+            const getReq = noteStore.get(note.id);
+            getReq.onsuccess = () => {
+              const current = getReq.result || null;
+              const conflict = checkNoteConflict(current, opts);
+              if (conflict) {
+                setResult(conflict);
+                return;
+              }
+              noteStore.put(note);
+              const dirtyReq = metaStore.get('dirtyChanges');
+              dirtyReq.onsuccess = () => {
+                const count = Number(dirtyReq.result ? dirtyReq.result.value : 0) || 0;
+                metaStore.put({ key: 'dirtyChanges', value: count + 1 });
+                metaStore.put({ key: 'lastChangedAt', value: Date.now() });
+                setResult({ ok: true, note });
+              };
+            };
+          }
+        );
+        if (!outcome || !outcome.ok) {
+          throw createConflictError(outcome || { ok: false, conflict: 'stale', current: null });
+        }
+        return note;
+      }
+
       await this._runTx([CONFIG.STORES.NOTES], 'readwrite', (tx) => {
         tx.objectStore(CONFIG.STORES.NOTES).put(note);
       });
       await this.markDirty();
       return note;
+    }
+
+    async saveNoteConditional(note, options) {
+      const opts = Object.assign({}, options && typeof options === 'object' ? options : {}, {
+        checkConflict: true
+      });
+      try {
+        const saved = await this.saveNote(note, opts);
+        return { ok: true, note: saved };
+      } catch (err) {
+        if (err && err.code === 'NOTE_CONFLICT') {
+          return {
+            ok: false,
+            conflict: err.conflict,
+            current: err.current || null
+          };
+        }
+        throw err;
+      }
     }
 
     async saveNotesBatch(notes) {
@@ -210,6 +315,42 @@
       await this.setMeta('lastBackupAt', ts);
     }
 
+    async markBackedUpIfUnchanged(nowMs, expectedDirtyChanges, expectedLastChangedAt) {
+      const ts = Number.isFinite(nowMs) ? nowMs : Date.now();
+      const expDirty = Number(expectedDirtyChanges) || 0;
+      const expChanged = Number(expectedLastChangedAt) || 0;
+
+      if (this.mode === 'memory') {
+        const curDirty = Number(this.memMeta.get('dirtyChanges')) || 0;
+        const curChanged = Number(this.memMeta.get('lastChangedAt')) || 0;
+        this.memMeta.set('lastBackupAt', ts);
+        if (curDirty === expDirty && curChanged === expChanged) {
+          this.memMeta.set('dirtyChanges', 0);
+          return { clearedDirty: true };
+        }
+        return { clearedDirty: false };
+      }
+
+      return this._runTx([CONFIG.STORES.META], 'readwrite', (tx, setResult) => {
+        const store = tx.objectStore(CONFIG.STORES.META);
+        const dirtyReq = store.get('dirtyChanges');
+        dirtyReq.onsuccess = () => {
+          const curDirty = Number(dirtyReq.result ? dirtyReq.result.value : 0) || 0;
+          const changedReq = store.get('lastChangedAt');
+          changedReq.onsuccess = () => {
+            const curChanged = Number(changedReq.result ? changedReq.result.value : 0) || 0;
+            store.put({ key: 'lastBackupAt', value: ts });
+            if (curDirty === expDirty && curChanged === expChanged) {
+              store.put({ key: 'dirtyChanges', value: 0 });
+              setResult({ clearedDirty: true });
+            } else {
+              setResult({ clearedDirty: false });
+            }
+          };
+        };
+      });
+    }
+
     async getBackupMeta() {
       const [dirtyChanges, lastBackupAt, lastChangedAt] = await Promise.all([
         this.getMeta('dirtyChanges'),
@@ -242,5 +383,8 @@
     }
   }
 
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = NotesDatabase;
+  }
   root.KeepNotesDB = NotesDatabase;
 })(typeof globalThis !== 'undefined' ? globalThis : window);

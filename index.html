@@ -194,6 +194,9 @@
 
         <div class="composer-submit-group">
           <span id="composerAutoSaveStatus" class="autosave-status" aria-live="polite">輸入或貼圖會自動儲存</span>
+          <button id="composerRetrySaveBtn" type="button" class="btn btn-danger-ghost btn-compact hidden" data-testid="composer-retry-save-btn">
+            重試儲存
+          </button>
           <button id="composerSaveBtn" type="button" class="btn btn-primary" data-testid="composer-save-btn">
             完成
           </button>
@@ -222,6 +225,21 @@
       </div>
 
       <div class="modal-body">
+        <div id="editorConflictBanner" class="editor-conflict-banner hidden" role="alert" data-testid="editor-conflict-banner">
+          <p id="editorConflictText" class="editor-conflict-text"></p>
+          <div class="editor-conflict-actions">
+            <button id="editorConflictSaveCopyBtn" type="button" class="btn btn-primary btn-compact" data-testid="editor-conflict-save-copy-btn">
+              另存為新便箋
+            </button>
+            <button id="editorConflictReloadBtn" type="button" class="btn btn-secondary btn-compact" data-testid="editor-conflict-reload-btn">
+              載入最新版
+            </button>
+            <button id="editorConflictOverwriteBtn" type="button" class="btn btn-danger-ghost btn-compact" data-testid="editor-conflict-overwrite-btn">
+              仍以此內容覆蓋
+            </button>
+          </div>
+        </div>
+
         <textarea
           id="editorBodyInput"
           class="composer-body-input editor-body-input"
@@ -267,6 +285,9 @@
 
         <div class="editor-footer-right">
           <span id="editorAutoSaveStatus" class="autosave-status" aria-live="polite">變更自動儲存</span>
+          <button id="editorRetrySaveBtn" type="button" class="btn btn-danger-ghost btn-compact hidden" data-testid="editor-retry-save-btn">
+            重試儲存
+          </button>
           <button id="editorTelegramBtn" type="button" class="btn btn-secondary" data-testid="editor-telegram-btn">
             ✈ 傳到 TG
           </button>
@@ -305,13 +326,14 @@
             <strong id="importSkipCount" class="stat-value">0</strong>
           </div>
           <div class="stat-box stat-img">
-            <span class="stat-label">匯入圖片</span>
+            <span class="stat-label">匯入／補回圖片</span>
             <strong id="importImageCount" class="stat-value">0</strong>
+            <span id="importRepairSub" class="stat-sub hidden" data-testid="import-repair-sub"></span>
           </div>
         </div>
         <p id="importWarningBox" class="import-warning hidden"></p>
         <p class="import-note">
-          合併規則：只新增本機沒有的便箋，以及備份內更新時間較新的便箋；本機較新的便箋會自動保留不被覆寫。
+          合併規則：只新增本機沒有的便箋，以及備份內更新時間較新的便箋；本機較新的便箋會自動保留不被覆寫。若本機便箋仍引用圖片但遺失原檔，也會自動從備份包補回。
         </p>
       </div>
 

@@ -611,7 +611,9 @@ body.is-dragging-note .composer-dock .composer-card {
 .composer-submit-group {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
   margin-left: auto;
 }
 
@@ -620,7 +622,8 @@ body.is-dragging-note .composer-dock .composer-card {
   font-size: 0.8rem;
   font-weight: 700;
   color: var(--series-muted);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .autosave-status.is-saved {
@@ -743,6 +746,12 @@ body.is-dragging-note .composer-dock .composer-card {
   border-radius: var(--series-radius-lg);
   border: var(--series-border-w) solid var(--series-danger);
   background: var(--series-danger-soft);
+}
+
+.trash-banner .btn-danger-ghost {
+  white-space: normal;
+  text-align: center;
+  max-width: 100%;
 }
 
 .trash-banner-text {
@@ -1320,8 +1329,43 @@ body.is-dragging-note .composer-dock .composer-card {
 .editor-footer-right {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 8px;
+  flex-wrap: wrap;
   margin-left: auto;
+}
+
+.btn-compact {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 0.84rem;
+}
+
+/* 編輯彈窗雙分頁版本衝突提示橫幅 */
+.editor-conflict-banner {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--series-radius-md);
+  border: var(--series-border-w) solid var(--series-danger);
+  background: var(--series-danger-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.editor-conflict-text {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--series-danger);
+  line-height: 1.45;
+}
+
+.editor-conflict-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* 匯入預覽統計方塊 */
@@ -1362,6 +1406,12 @@ body.is-dragging-note .composer-dock .composer-card {
 .stat-value {
   font-size: 1.45rem;
   font-weight: 800;
+}
+
+.stat-sub {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--series-accent-deep);
 }
 
 .import-warning {

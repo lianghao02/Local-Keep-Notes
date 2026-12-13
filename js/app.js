@@ -43,6 +43,8 @@
       autoSaveTimer: null,
       isSaving: false,
       pendingSave: false,
+      activeSavePromise: null,
+      pendingImageTasks: new Set(),
       isComposing: false
     },
     editor: {
@@ -57,22 +59,35 @@
       autoSaveTimer: null,
       isSaving: false,
       pendingSave: false,
+      activeSavePromise: null,
+      pendingForceOverwrite: false,
+      pendingImageTasks: new Set(),
+      baseUpdatedAt: null,
+      baseCreatedAt: null,
+      basePinned: false,
+      baseSortOrder: null,
+      baseSnapshot: '',
+      hasConflict: false,
+      conflictState: null,
       isComposing: false
     },
     pendingImport: null,
     pendingTelegramNoteId: null,
+    isExporting: false,
     dragDepth: 0,
     draggingNoteId: null,
     draggingNotePinned: null,
     permDeleteConfirmId: null,
     permDeleteConfirmTimer: null,
-    emptyTrashConfirmTimer: null
+    emptyTrashConfirmTimer: null,
+    emptyTrashConfirmSnapshot: null
   };
 
   const cardThumbPool = new IMAGES.ImageUrlPool();
   const draftThumbPool = new IMAGES.ImageUrlPool();
   let lightbox = null;
   let cardRenderSeq = 0;
+  let editorOpenSeq = 0;
 
   /* ------------------------------------------------------------------------
      輕量白話 Toast 通知（支援 5 秒復原動作按鈕）與安全網址渲染
@@ -416,6 +431,44 @@
     el.className = 'autosave-status' + (mode ? ' is-' + mode : '');
   }
 
+  function setRetryButtonVisible(btnId, visible) {
+    const btn = $(btnId);
+    if (!btn) return;
+    btn.classList.toggle('hidden', !visible);
+  }
+
+  function serializeNoteContentSnapshot(data) {
+    const mode = data && data.mode === 'checklist' ? 'checklist' : 'text';
+    const checklist = mode === 'checklist'
+      ? (Array.isArray(data.checklist) ? data.checklist : [])
+          .filter((item) => item && typeof item.text === 'string' && item.text.trim())
+          .map((item) => ({
+            id: item.id || '',
+            text: item.text.replace(/\r?\n/g, ' '),
+            done: Boolean(item.done)
+          }))
+      : [];
+    return JSON.stringify({
+      title: typeof data.title === 'string' ? data.title.trim() : '',
+      body: mode === 'checklist'
+        ? ''
+        : (typeof data.body === 'string' ? data.body.replace(/\r?\n/g, '\n').trimEnd() : ''),
+      mode,
+      checklist,
+      color: DOMAIN.normalizeColor(data.color),
+      pinned: Boolean(data.pinned),
+      tags: DOMAIN.parseTagsInput(data.tags),
+      images: (Array.isArray(data.images) ? data.images : []).map((img) => img.id)
+    });
+  }
+
+  async function waitForPendingImages(target) {
+    const draft = target === 'editor' ? state.editor : state.composer;
+    while (draft.pendingImageTasks.size > 0) {
+      await Promise.allSettled(Array.from(draft.pendingImageTasks));
+    }
+  }
+
   function setComposerExpanded(expanded) {
     state.composer.expanded = Boolean(expanded);
     const card = $('quickComposer');
@@ -510,6 +563,7 @@
       draftThumbPool.revoke('composer:' + img.meta.id);
     }
     state.composer.images = [];
+    setRetryButtonVisible('composerRetrySaveBtn', false);
     setAutoSaveStatus('composerAutoSaveStatus', '輸入或貼圖會自動儲存', '');
     renderComposerDraftUI();
     if (collapse) {
@@ -519,7 +573,8 @@
 
   async function addFilesToDraft(files, target) {
     const isEditor = target === 'editor';
-    const targetImages = isEditor ? state.editor.images : state.composer.images;
+    const draft = isEditor ? state.editor : state.composer;
+    const targetImages = draft.images;
     const prefix = isEditor ? 'editor:' : 'composer:';
 
     const { files: imageFiles, ignoredCount } = IMAGES.extractImageFilesFromFileList(files);
@@ -532,39 +587,59 @@
       setComposerExpanded(true);
     }
 
+    const decodeTask = (async () => {
+      let addedCount = 0;
+      for (const file of imageFiles) {
+        if (targetImages.length >= CONFIG.IMAGE_LIMITS.maxImagesPerNote) {
+          showToast('單張便箋最多附加 ' + CONFIG.IMAGE_LIMITS.maxImagesPerNote + ' 張圖片', 'error');
+          break;
+        }
+        try {
+          const processed = await IMAGES.processImageBlob(file, file.name);
+          const previewUrl = draftThumbPool.getOrCreate(
+            prefix + processed.meta.id,
+            processed.dbRecord.thumbBlob || processed.dbRecord.blob
+          );
+          targetImages.push({
+            meta: processed.meta,
+            dbRecord: processed.dbRecord,
+            previewUrl,
+            savedInDb: false
+          });
+          addedCount += 1;
+        } catch (err) {
+          showToast(err && err.message ? err.message : '圖片處理失敗', 'error');
+        }
+      }
+      if (addedCount > 0) {
+        if (isEditor) {
+          renderEditorDraftUI();
+        } else {
+          renderComposerDraftUI();
+        }
+      }
+      return addedCount;
+    })();
+
+    draft.pendingImageTasks.add(decodeTask);
     let added = 0;
-    for (const file of imageFiles) {
-      if (targetImages.length >= CONFIG.IMAGE_LIMITS.maxImagesPerNote) {
-        showToast('單張便箋最多附加 ' + CONFIG.IMAGE_LIMITS.maxImagesPerNote + ' 張圖片', 'error');
-        break;
-      }
-      try {
-        const processed = await IMAGES.processImageBlob(file, file.name);
-        const previewUrl = draftThumbPool.getOrCreate(
-          prefix + processed.meta.id,
-          processed.dbRecord.thumbBlob || processed.dbRecord.blob
-        );
-        targetImages.push({
-          meta: processed.meta,
-          dbRecord: processed.dbRecord,
-          previewUrl,
-          savedInDb: false
-        });
-        added += 1;
-      } catch (err) {
-        showToast(err && err.message ? err.message : '圖片處理失敗', 'error');
-      }
+    try {
+      added = await decodeTask;
+    } finally {
+      draft.pendingImageTasks.delete(decodeTask);
     }
 
     if (added > 0) {
-      if (isEditor) {
-        renderEditorDraftUI();
-        scheduleEditorAutoSave(true);
+      const saveRes = isEditor
+        ? await flushEditorAutoSave(false)
+        : await flushComposerAutoSave(false);
+      if (saveRes && saveRes.ok) {
+        showToast('已加入 ' + added + ' 張圖片並自動儲存', 'success');
+      } else if (saveRes && saveRes.reason === 'conflict') {
+        showToast('已加入 ' + added + ' 張圖片預覽，請先處理編輯衝突後儲存', 'error');
       } else {
-        renderComposerDraftUI();
-        scheduleComposerAutoSave(true);
+        showToast('已加入 ' + added + ' 張圖片預覽，但本機儲存失敗，請點重試', 'error');
       }
-      showToast('已加入 ' + added + ' 張圖片並自動儲存', 'success');
     }
   }
 
@@ -585,24 +660,7 @@
     }, 450);
   }
 
-  async function flushComposerAutoSave(commitPendingTag) {
-    if (state.composer.autoSaveTimer) {
-      clearTimeout(state.composer.autoSaveTimer);
-      state.composer.autoSaveTimer = null;
-    }
-    if (commitPendingTag) {
-      const pendingTagText = $('composerTagInput').value.trim();
-      if (pendingTagText) {
-        appendTagsToArray(state.composer.tags, pendingTagText);
-        $('composerTagInput').value = '';
-      }
-    }
-
-    if (state.composer.isSaving) {
-      state.composer.pendingSave = true;
-      return;
-    }
-
+  async function executeComposerSaveOnce() {
     const title = $('composerTitleInput').value;
     const isChecklist = state.composer.mode === 'checklist';
     const body = isChecklist ? '' : $('composerBodyInput').value;
@@ -619,23 +677,24 @@
     // 若使用者把剛自動建好的便箋全部清光，自動撤回空便箋不留垃圾
     if (!hasContent) {
       if (state.composer.draftNoteId) {
-        state.composer.isSaving = true;
+        const oldId = state.composer.draftNoteId;
         try {
-          const oldId = state.composer.draftNoteId;
+          await deleteNoteWithImages(oldId);
           state.composer.draftNoteId = null;
           state.composer.draftCreatedAt = null;
           state.composer.draftSortOrder = null;
-          await deleteNoteWithImages(oldId);
           await reloadNotesAndRender(true);
-        } finally {
-          state.composer.isSaving = false;
+        } catch (err) {
+          setRetryButtonVisible('composerRetrySaveBtn', true);
+          setAutoSaveStatus('composerAutoSaveStatus', '撤回草稿失敗，請重試', 'error');
+          return { ok: false, reason: 'error', error: err };
         }
       }
+      setRetryButtonVisible('composerRetrySaveBtn', false);
       setAutoSaveStatus('composerAutoSaveStatus', '輸入或貼圖會自動儲存', '');
-      return;
+      return { ok: true, reason: 'retracted' };
     }
 
-    state.composer.isSaving = true;
     setAutoSaveStatus('composerAutoSaveStatus', '自動儲存中…', 'saving');
 
     try {
@@ -678,7 +737,8 @@
       await state.db.saveNote(record);
 
       if (state.composer.removedImageIds.length > 0) {
-        const usedElsewhere = collectReferencedImageIdsExcept(record.id);
+        const latestNotes = await state.db.getAllNotes();
+        const usedElsewhere = collectReferencedImageIdsExcept(record.id, latestNotes);
         const safeToDelete = state.composer.removedImageIds.filter((id) => !usedElsewhere.has(id));
         state.composer.removedImageIds = [];
         await state.db.deleteImages(safeToDelete);
@@ -686,21 +746,67 @@
       }
 
       await reloadNotesAndRender(true);
+      setRetryButtonVisible('composerRetrySaveBtn', false);
       setAutoSaveStatus('composerAutoSaveStatus', '已自動儲存', 'saved');
-    } catch {
-      setAutoSaveStatus('composerAutoSaveStatus', '自動儲存失敗，請重試', 'error');
-    } finally {
-      state.composer.isSaving = false;
-      if (state.composer.pendingSave) {
-        state.composer.pendingSave = false;
-        await flushComposerAutoSave(false);
-      }
+      return { ok: true, reason: 'saved', note: record };
+    } catch (err) {
+      setRetryButtonVisible('composerRetrySaveBtn', true);
+      setAutoSaveStatus('composerAutoSaveStatus', '儲存失敗，請點重試或檢查空間', 'error');
+      return { ok: false, reason: 'error', error: err };
     }
   }
 
+  function flushComposerAutoSave(commitPendingTag) {
+    if (state.composer.autoSaveTimer) {
+      clearTimeout(state.composer.autoSaveTimer);
+      state.composer.autoSaveTimer = null;
+    }
+    if (commitPendingTag) {
+      const pendingTagText = $('composerTagInput').value.trim();
+      if (pendingTagText) {
+        appendTagsToArray(state.composer.tags, pendingTagText);
+        $('composerTagInput').value = '';
+        renderComposerDraftUI();
+      }
+    }
+
+    if (state.composer.activeSavePromise) {
+      state.composer.pendingSave = true;
+      return state.composer.activeSavePromise;
+    }
+
+    const runLoop = async () => {
+      let lastResult = { ok: true, reason: 'skipped' };
+      try {
+        do {
+          state.composer.pendingSave = false;
+          lastResult = await executeComposerSaveOnce();
+          if (!lastResult.ok) {
+            state.composer.pendingSave = false;
+            break;
+          }
+        } while (state.composer.pendingSave);
+      } finally {
+        state.composer.isSaving = false;
+        state.composer.activeSavePromise = null;
+      }
+      return lastResult;
+    };
+
+    state.composer.isSaving = true;
+    state.composer.activeSavePromise = runLoop();
+    return state.composer.activeSavePromise;
+  }
+
   async function finishComposerNote() {
-    await flushComposerAutoSave(true);
+    await waitForPendingImages('composer');
+    const res = await flushComposerAutoSave(true);
+    if (!res || !res.ok) {
+      showToast('便箋儲存失敗，已保留目前草稿，請檢查空間後重試', 'error');
+      return false;
+    }
     resetComposer(true);
+    return true;
   }
 
   /* ------------------------------------------------------------------------
@@ -987,13 +1093,34 @@
     }
   }
 
-  function hasActiveFilter() {
+  function hasSubFilter() {
     return Boolean(
       state.filters.query.trim() ||
-      state.filters.mode !== 'all' ||
       state.filters.tag ||
       state.filters.color
     );
+  }
+
+  function hasActiveFilter() {
+    return Boolean(
+      hasSubFilter() ||
+      state.filters.mode !== 'all'
+    );
+  }
+
+  function getTrashScopeStats() {
+    const trashedTotal = state.notes.filter((n) => DOMAIN.isNoteTrashed(n)).length;
+    const visibleTrashed = DOMAIN.filterAndSortNotes(state.notes, {
+      query: state.filters.query,
+      tag: state.filters.tag,
+      color: state.filters.color,
+      onlyTrashed: true
+    }).length;
+    return {
+      trashedTotal,
+      visibleTrashed,
+      hasSubFilter: hasSubFilter()
+    };
   }
 
   function renderNotesBoard() {
@@ -1013,12 +1140,27 @@
       onlyTrashed: isTrashView
     });
 
+    if (
+      state.emptyTrashConfirmSnapshot &&
+      (
+        !isTrashView ||
+        trashedTotal !== state.emptyTrashConfirmSnapshot.total ||
+        filtered.length !== state.emptyTrashConfirmSnapshot.visible
+      )
+    ) {
+      resetEmptyTrashBtn();
+    }
+
     const trashBanner = $('trashBanner');
     trashBanner.classList.toggle('hidden', !isTrashView || trashedTotal === 0);
 
     const summary = $('noteCountSummary');
     if (isTrashView) {
-      summary.textContent = '垃圾桶共 ' + filtered.length + ' 則';
+      if (hasSubFilter()) {
+        summary.textContent = '垃圾桶共 ' + trashedTotal + ' 則，目前顯示 ' + filtered.length + ' 則';
+      } else {
+        summary.textContent = '垃圾桶共 ' + trashedTotal + ' 則';
+      }
     } else if (hasActiveFilter()) {
       summary.textContent = '符合 ' + filtered.length + ' / 共 ' + activeTotal + ' 則';
     } else {
@@ -1042,10 +1184,15 @@
       pinnedSection.classList.add('hidden');
       otherSection.classList.add('hidden');
       emptyState.classList.remove('hidden');
-      if (isTrashView) {
+      if (isTrashView && trashedTotal === 0) {
         $('emptyStateTitle').textContent = '垃圾桶目前是空的';
         $('emptyStateDesc').textContent = '刪除的便箋會先暫放在這裡，隨時可以復原。';
         $('clearFiltersBtn').classList.add('hidden');
+      } else if (isTrashView) {
+        $('emptyStateTitle').textContent = '垃圾桶內找不到符合條件的便箋';
+        $('emptyStateDesc').textContent =
+          '垃圾桶目前共有 ' + trashedTotal + ' 則便箋，清除篩選條件後即可檢視全部。';
+        $('clearFiltersBtn').classList.remove('hidden');
       } else if (activeTotal === 0) {
         $('emptyStateTitle').textContent = '還沒有任何便箋';
         $('emptyStateDesc').textContent =
@@ -1092,16 +1239,60 @@
     return !$('editorModal').classList.contains('hidden');
   }
 
+  function clearEditorConflict() {
+    state.editor.hasConflict = false;
+    state.editor.conflictState = null;
+    const banner = $('editorConflictBanner');
+    if (banner) banner.classList.add('hidden');
+  }
+
+  function showEditorConflict(conflictResult) {
+    state.editor.hasConflict = true;
+    state.editor.conflictState = conflictResult;
+    const banner = $('editorConflictBanner');
+    const textEl = $('editorConflictText');
+    const reloadBtn = $('editorConflictReloadBtn');
+    const overwriteBtn = $('editorConflictOverwriteBtn');
+
+    if (conflictResult.conflict === 'trashed') {
+      textEl.textContent = '這則便箋已在其他分頁移至垃圾桶，為避免意外還原已暫停自動儲存。你的輸入已保留，請選擇處理方式：';
+      reloadBtn.textContent = '放棄並關閉';
+      overwriteBtn.textContent = '重新存回本機';
+    } else if (conflictResult.conflict === 'deleted') {
+      textEl.textContent = '這則便箋已在其他分頁被永久刪除，已暫停自動儲存。你的輸入已保留，請選擇處理方式：';
+      reloadBtn.textContent = '放棄並關閉';
+      overwriteBtn.textContent = '重新存回本機';
+    } else {
+      textEl.textContent = '這則便箋已在其他分頁更新，為避免舊值覆蓋已暫停自動儲存。你的輸入已保留，請選擇處理方式：';
+      reloadBtn.textContent = '載入最新版';
+      overwriteBtn.textContent = '仍以此內容覆蓋';
+    }
+
+    setRetryButtonVisible('editorRetrySaveBtn', false);
+    setAutoSaveStatus('editorAutoSaveStatus', '偵測到其他分頁變更，請選擇處理方式', 'error');
+    if (banner) banner.classList.remove('hidden');
+  }
+
   async function openEditor(noteId) {
-    const note = state.notes.find((n) => n.id === noteId);
-    if (!note || DOMAIN.isNoteTrashed(note)) return;
+    const seq = ++editorOpenSeq;
 
     // 若正在編輯的正是底部草稿便箋，先把底部草稿定案收合避免雙邊寫同一筆
     if (state.composer.draftNoteId === noteId) {
-      await finishComposerNote();
+      const finished = await finishComposerNote();
+      if (!finished || seq !== editorOpenSeq) return;
+    }
+
+    const note = await state.db.getNote(noteId);
+    if (seq !== editorOpenSeq) return;
+    if (!note || DOMAIN.isNoteTrashed(note)) {
+      await reloadNotesAndRender();
+      return;
     }
 
     draftThumbPool.revokeByPrefix('editor:');
+    clearEditorConflict();
+    setRetryButtonVisible('editorRetrySaveBtn', false);
+
     state.editor.noteId = note.id;
     state.editor.mode = note.mode === 'checklist' ? 'checklist' : 'text';
     state.editor.checklist = state.editor.mode === 'checklist'
@@ -1114,19 +1305,29 @@
     state.editor.tags = note.tags.slice();
     state.editor.removedImageIds = [];
     state.editor.pendingSave = false;
+    state.editor.pendingForceOverwrite = false;
+    state.editor.baseUpdatedAt = note.updatedAt;
+    state.editor.baseCreatedAt = note.createdAt;
+    state.editor.basePinned = Boolean(note.pinned);
+    state.editor.baseSortOrder = note.sortOrder;
+    state.editor.baseSnapshot = serializeNoteContentSnapshot(note);
     state.editor.images = [];
 
+    const loadedImages = [];
     for (const meta of note.images || []) {
       const rec = await state.db.getImage(meta.id);
+      if (seq !== editorOpenSeq) return;
       const blob = rec && (rec.thumbBlob || rec.blob);
       const previewUrl = blob ? draftThumbPool.getOrCreate('editor:' + meta.id, blob) : '';
-      state.editor.images.push({
+      loadedImages.push({
         meta: Object.assign({}, meta),
         dbRecord: rec || null,
         previewUrl,
         savedInDb: true
       });
     }
+    if (seq !== editorOpenSeq) return;
+    state.editor.images = loadedImages;
 
     $('editorTitleInput').value = note.title || '';
     $('editorBodyInput').value = note.body || '';
@@ -1217,26 +1418,43 @@
     }
     $('editorModal').classList.add('hidden');
     draftThumbPool.revokeByPrefix('editor:');
+    clearEditorConflict();
+    setRetryButtonVisible('editorRetrySaveBtn', false);
     state.editor.noteId = null;
     state.editor.mode = 'text';
     state.editor.checklist = [];
     state.editor.images = [];
     state.editor.removedImageIds = [];
     state.editor.pendingSave = false;
+    state.editor.pendingForceOverwrite = false;
+    state.editor.baseUpdatedAt = null;
+    state.editor.baseCreatedAt = null;
+    state.editor.basePinned = false;
+    state.editor.baseSortOrder = null;
+    state.editor.baseSnapshot = '';
     if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
       document.body.classList.remove('modal-open');
     }
   }
 
   async function closeEditorWithFlush() {
-    if (!isEditorOpen()) return;
-    await flushEditorAutoSave(true);
+    if (!isEditorOpen()) return false;
+    await waitForPendingImages('editor');
+    const res = await flushEditorAutoSave(true);
+    if (!res || !res.ok) {
+      if (res && res.reason === 'error') {
+        showToast('便箋儲存失敗，已保留編輯內容，請點重試', 'error');
+      }
+      return false;
+    }
     closeEditor();
+    return true;
   }
 
-  function collectReferencedImageIdsExcept(excludeNoteId) {
+  function collectReferencedImageIdsExcept(excludeNoteId, notesList) {
     const used = new Set();
-    for (const note of state.notes) {
+    const list = Array.isArray(notesList) ? notesList : state.notes;
+    for (const note of list) {
       if (note.id === excludeNoteId) continue;
       for (const img of note.images || []) used.add(img.id);
     }
@@ -1245,6 +1463,7 @@
 
   function scheduleEditorAutoSave(immediate) {
     if (!isEditorOpen()) return;
+    if (state.editor.hasConflict) return;
     if (state.editor.autoSaveTimer) {
       clearTimeout(state.editor.autoSaveTimer);
       state.editor.autoSaveTimer = null;
@@ -1261,44 +1480,20 @@
     }, 450);
   }
 
-  async function flushEditorAutoSave(commitPendingTag) {
-    if (state.editor.autoSaveTimer) {
-      clearTimeout(state.editor.autoSaveTimer);
-      state.editor.autoSaveTimer = null;
-    }
+  async function executeEditorSaveOnce(forceOverwrite) {
     const noteId = state.editor.noteId;
-    if (!noteId) return;
+    if (!noteId) return { ok: true, reason: 'skipped' };
 
-    if (commitPendingTag) {
-      const pendingTagText = $('editorTagInput').value.trim();
-      if (pendingTagText) {
-        appendTagsToArray(state.editor.tags, pendingTagText);
-        $('editorTagInput').value = '';
-      }
+    if (state.editor.hasConflict && !forceOverwrite) {
+      return { ok: false, reason: 'conflict' };
     }
-
-    if (state.editor.isSaving) {
-      state.editor.pendingSave = true;
-      return;
-    }
-
-    const original = state.notes.find((n) => n.id === noteId);
-    if (!original) return;
-
-    const now = Date.now();
-    const pinChanged = Boolean(original.pinned) !== Boolean(state.editor.pinned);
-    const nextSortOrder = pinChanged
-      ? DOMAIN.getNextTopSortOrder(state.notes, state.editor.pinned)
-      : original.sortOrder;
 
     const isChecklist = state.editor.mode === 'checklist';
     const editorBody = isChecklist ? '' : $('editorBodyInput').value;
     const editorChecklist = isChecklist
       ? state.editor.checklist.filter((item) => item && item.text.trim())
       : [];
-
-    const updated = DOMAIN.createNoteRecord({
-      id: original.id,
+    const candidateData = {
       title: $('editorTitleInput').value,
       body: editorBody,
       mode: state.editor.mode,
@@ -1306,19 +1501,47 @@
       color: state.editor.color,
       pinned: state.editor.pinned,
       tags: state.editor.tags,
-      images: state.editor.images.map((item) => item.meta),
+      images: state.editor.images.map((item) => item.meta)
+    };
+
+    const nextSnapshot = serializeNoteContentSnapshot(candidateData);
+    const hasUnsavedImages = state.editor.images.some((item) => !item.savedInDb);
+    const hasRemovedImages = state.editor.removedImageIds.length > 0;
+
+    if (!forceOverwrite && !hasUnsavedImages && !hasRemovedImages && nextSnapshot === state.editor.baseSnapshot) {
+      setRetryButtonVisible('editorRetrySaveBtn', false);
+      setAutoSaveStatus('editorAutoSaveStatus', '變更自動儲存', '');
+      return { ok: true, reason: 'skipped' };
+    }
+
+    const now = Date.now();
+    const pinChanged = Boolean(state.editor.basePinned) !== Boolean(state.editor.pinned);
+    const nextSortOrder = pinChanged
+      ? DOMAIN.getNextTopSortOrder(state.notes, state.editor.pinned)
+      : state.editor.baseSortOrder;
+
+    const updated = DOMAIN.createNoteRecord({
+      id: noteId,
+      title: candidateData.title,
+      body: candidateData.body,
+      mode: candidateData.mode,
+      checklist: candidateData.checklist,
+      color: candidateData.color,
+      pinned: candidateData.pinned,
+      tags: candidateData.tags,
+      images: candidateData.images,
       sortOrder: nextSortOrder,
       deletedAt: null,
-      createdAt: original.createdAt,
+      createdAt: state.editor.baseCreatedAt || now,
       updatedAt: now
     }, now);
 
     if (DOMAIN.isNoteEmpty(updated)) {
+      setRetryButtonVisible('editorRetrySaveBtn', false);
       setAutoSaveStatus('editorAutoSaveStatus', '不可空白，若不要請點刪除', 'error');
-      return;
+      return { ok: false, reason: 'empty' };
     }
 
-    state.editor.isSaving = true;
     setAutoSaveStatus('editorAutoSaveStatus', '自動儲存中…', 'saving');
 
     try {
@@ -1329,31 +1552,182 @@
         }
       }
 
-      await state.db.saveNote(updated);
+      const saveOutcome = await state.db.saveNoteConditional(
+        updated,
+        forceOverwrite
+          ? { requireExisting: false, allowTrashed: true }
+          : { expectedUpdatedAt: state.editor.baseUpdatedAt, requireExisting: true }
+      );
+
+      if (!saveOutcome.ok) {
+        showEditorConflict(saveOutcome);
+        return { ok: false, reason: 'conflict', conflict: saveOutcome.conflict };
+      }
+
+      clearEditorConflict();
 
       if (state.editor.removedImageIds.length > 0) {
-        const usedElsewhere = collectReferencedImageIdsExcept(original.id);
+        const latestNotes = await state.db.getAllNotes();
+        const usedElsewhere = collectReferencedImageIdsExcept(noteId, latestNotes);
         const safeToDelete = state.editor.removedImageIds.filter((id) => !usedElsewhere.has(id));
         state.editor.removedImageIds = [];
         await state.db.deleteImages(safeToDelete);
         for (const id of safeToDelete) cardThumbPool.revoke('card:' + id);
       }
 
+      state.editor.baseUpdatedAt = updated.updatedAt;
+      state.editor.baseCreatedAt = updated.createdAt;
+      state.editor.basePinned = Boolean(updated.pinned);
+      state.editor.baseSortOrder = updated.sortOrder;
+      state.editor.baseSnapshot = nextSnapshot;
+
       await reloadNotesAndRender(true);
-      if (state.editor.noteId === original.id) {
+      if (state.editor.noteId === noteId) {
         $('editorTimestamp').textContent =
           '建立於 ' + DOMAIN.formatTimestamp(updated.createdAt) +
           ' · 最後更新 ' + DOMAIN.formatTimestamp(updated.updatedAt);
+        setRetryButtonVisible('editorRetrySaveBtn', false);
         setAutoSaveStatus('editorAutoSaveStatus', '已自動儲存', 'saved');
       }
-    } catch {
-      setAutoSaveStatus('editorAutoSaveStatus', '自動儲存失敗，請重試', 'error');
-    } finally {
-      state.editor.isSaving = false;
-      if (state.editor.pendingSave) {
-        state.editor.pendingSave = false;
-        await flushEditorAutoSave(false);
+      return { ok: true, reason: 'saved', note: updated };
+    } catch (err) {
+      setRetryButtonVisible('editorRetrySaveBtn', true);
+      setAutoSaveStatus('editorAutoSaveStatus', '儲存失敗，請點重試或檢查空間', 'error');
+      return { ok: false, reason: 'error', error: err };
+    }
+  }
+
+  function flushEditorAutoSave(commitPendingTag, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    if (state.editor.autoSaveTimer) {
+      clearTimeout(state.editor.autoSaveTimer);
+      state.editor.autoSaveTimer = null;
+    }
+    if (!state.editor.noteId) {
+      return Promise.resolve({ ok: true, reason: 'skipped' });
+    }
+
+    if (commitPendingTag) {
+      const pendingTagText = $('editorTagInput').value.trim();
+      if (pendingTagText) {
+        appendTagsToArray(state.editor.tags, pendingTagText);
+        $('editorTagInput').value = '';
+        renderEditorDraftUI();
       }
+    }
+
+    if (opts.forceOverwrite) {
+      state.editor.pendingForceOverwrite = true;
+    }
+
+    if (state.editor.activeSavePromise) {
+      state.editor.pendingSave = true;
+      return state.editor.activeSavePromise;
+    }
+
+    const runLoop = async () => {
+      let lastResult = { ok: true, reason: 'skipped' };
+      try {
+        do {
+          state.editor.pendingSave = false;
+          const force = state.editor.pendingForceOverwrite;
+          state.editor.pendingForceOverwrite = false;
+          lastResult = await executeEditorSaveOnce(force);
+          if (!lastResult.ok) {
+            state.editor.pendingSave = false;
+            state.editor.pendingForceOverwrite = false;
+            break;
+          }
+        } while (state.editor.pendingSave || state.editor.pendingForceOverwrite);
+      } finally {
+        state.editor.isSaving = false;
+        state.editor.activeSavePromise = null;
+      }
+      return lastResult;
+    };
+
+    state.editor.isSaving = true;
+    state.editor.activeSavePromise = runLoop();
+    return state.editor.activeSavePromise;
+  }
+
+  async function handleEditorConflictSaveCopy() {
+    if (!isEditorOpen()) return;
+    await waitForPendingImages('editor');
+    const pendingTagText = $('editorTagInput').value.trim();
+    if (pendingTagText) {
+      appendTagsToArray(state.editor.tags, pendingTagText);
+      $('editorTagInput').value = '';
+      renderEditorDraftUI();
+    }
+
+    const isChecklist = state.editor.mode === 'checklist';
+    const editorBody = isChecklist ? '' : $('editorBodyInput').value;
+    const editorChecklist = isChecklist
+      ? state.editor.checklist.filter((item) => item && item.text.trim())
+      : [];
+    const now = Date.now();
+    const latestNotes = await state.db.getAllNotes();
+    const copyRecord = DOMAIN.createNoteRecord({
+      id: DOMAIN.generateId('note'),
+      title: $('editorTitleInput').value,
+      body: editorBody,
+      mode: state.editor.mode,
+      checklist: editorChecklist,
+      color: state.editor.color,
+      pinned: state.editor.pinned,
+      tags: state.editor.tags,
+      images: state.editor.images.map((item) => item.meta),
+      sortOrder: DOMAIN.getNextTopSortOrder(latestNotes, state.editor.pinned),
+      deletedAt: null,
+      createdAt: now,
+      updatedAt: now
+    }, now);
+
+    if (DOMAIN.isNoteEmpty(copyRecord)) {
+      setAutoSaveStatus('editorAutoSaveStatus', '目前內容為空，無法另存為新便箋', 'error');
+      return;
+    }
+
+    try {
+      for (const item of state.editor.images) {
+        if (!item.savedInDb && item.dbRecord) {
+          await state.db.putImage(item.dbRecord);
+          item.savedInDb = true;
+        }
+      }
+      await state.db.saveNote(copyRecord);
+      closeEditor();
+      await reloadNotesAndRender();
+      showToast('已另存為新便箋，原本分頁內容已完整保留', 'success');
+    } catch {
+      showToast('另存新便箋失敗，請檢查本機空間後重試', 'error');
+    }
+  }
+
+  async function handleEditorConflictReload() {
+    if (!isEditorOpen()) return;
+    const noteId = state.editor.noteId;
+    const conflictType = state.editor.conflictState && state.editor.conflictState.conflict;
+    if (conflictType === 'trashed' || conflictType === 'deleted') {
+      closeEditor();
+      await reloadNotesAndRender();
+      showToast('已放棄目前修改並同步最新狀態');
+      return;
+    }
+    await reloadNotesAndRender();
+    await openEditor(noteId);
+    showToast('已載入最新版本');
+  }
+
+  async function handleEditorConflictOverwrite() {
+    if (!isEditorOpen()) return;
+    await waitForPendingImages('editor');
+    const res = await flushEditorAutoSave(true, { forceOverwrite: true });
+    if (res && res.ok) {
+      showToast('已以目前內容覆蓋儲存', 'success');
+    } else if (res && res.reason === 'error') {
+      showToast('覆蓋儲存失敗，請檢查空間後重試', 'error');
     }
   }
 
@@ -1377,6 +1751,7 @@
       clearTimeout(state.emptyTrashConfirmTimer);
       state.emptyTrashConfirmTimer = null;
     }
+    state.emptyTrashConfirmSnapshot = null;
     const btn = $('emptyTrashBtn');
     if (btn) {
       btn.setAttribute('data-confirm-step', '0');
@@ -1456,17 +1831,56 @@
   async function handleEmptyTrashClick() {
     const btn = $('emptyTrashBtn');
     const step = Number(btn.getAttribute('data-confirm-step') || '0');
-    if (step === 0) {
+    const scope = getTrashScopeStats();
+    if (scope.trashedTotal === 0) {
       resetEmptyTrashBtn();
-      btn.setAttribute('data-confirm-step', '1');
-      btn.textContent = '確定永久清空？';
-      state.emptyTrashConfirmTimer = setTimeout(resetEmptyTrashBtn, 3500);
       return;
     }
+
+    const snap = state.emptyTrashConfirmSnapshot;
+    const scopeMatches = Boolean(
+      snap &&
+      snap.total === scope.trashedTotal &&
+      snap.visible === scope.visibleTrashed
+    );
+
+    if (step === 0 || !scopeMatches) {
+      resetEmptyTrashBtn();
+      state.emptyTrashConfirmSnapshot = {
+        total: scope.trashedTotal,
+        visible: scope.visibleTrashed
+      };
+      const hiddenCount = Math.max(0, scope.trashedTotal - scope.visibleTrashed);
+      btn.setAttribute('data-confirm-step', '1');
+      btn.textContent = hiddenCount > 0
+        ? '確定永久清空全部 ' + scope.trashedTotal + ' 則（含未顯示 ' + hiddenCount + ' 則）？'
+        : '確定永久清空全部 ' + scope.trashedTotal + ' 則？';
+      state.emptyTrashConfirmTimer = setTimeout(resetEmptyTrashBtn, 4500);
+      return;
+    }
+
     resetEmptyTrashBtn();
     const trashedNotes = state.notes.filter((n) => DOMAIN.isNoteTrashed(n));
+    const activeNotes = state.notes.filter((n) => !DOMAIN.isNoteTrashed(n));
+    const usedByActive = new Set();
+    for (const activeNote of activeNotes) {
+      for (const img of activeNote.images || []) usedByActive.add(img.id);
+    }
+
+    const imageIdsToDelete = new Set();
     for (const note of trashedNotes) {
-      await deleteNoteWithImages(note.id);
+      if (state.composer.draftNoteId === note.id) {
+        resetComposer(false);
+      }
+      await state.db.deleteNote(note.id);
+      for (const img of note.images || []) {
+        if (!usedByActive.has(img.id)) imageIdsToDelete.add(img.id);
+      }
+    }
+    if (imageIdsToDelete.size > 0) {
+      const delIds = Array.from(imageIdsToDelete);
+      await state.db.deleteImages(delIds);
+      for (const id of delIds) cardThumbPool.revoke('card:' + id);
     }
     await reloadNotesAndRender();
     showToast('已清空垃圾桶（永久刪除 ' + trashedNotes.length + ' 則）', 'success');
@@ -1626,40 +2040,131 @@
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
+  function composerHasPendingInput() {
+    return Boolean(
+      state.composer.draftNoteId ||
+      state.composer.autoSaveTimer ||
+      state.composer.activeSavePromise ||
+      state.composer.pendingImageTasks.size > 0 ||
+      $('composerTitleInput').value.trim() ||
+      $('composerBodyInput').value.trim() ||
+      $('composerTagInput').value.trim() ||
+      state.composer.images.length > 0 ||
+      state.composer.checklist.some((item) => item && item.text && item.text.trim())
+    );
+  }
+
+  async function flushPendingDraftsBeforeExport() {
+    await waitForPendingImages('editor');
+    await waitForPendingImages('composer');
+
+    if (isEditorOpen()) {
+      const edRes = await flushEditorAutoSave(true);
+      if (!edRes || !edRes.ok) {
+        showToast('目前編輯中的便箋尚未儲存成功，已中止匯出，請先處理儲存錯誤', 'error');
+        return false;
+      }
+    }
+
+    if (composerHasPendingInput()) {
+      const compRes = await flushComposerAutoSave(true);
+      if (!compRes || !compRes.ok) {
+        showToast('底部草稿尚未儲存成功，已中止匯出，請先處理儲存錯誤', 'error');
+        return false;
+      }
+    }
+    return true;
+  }
+
   async function handleExportBackup() {
+    if (state.isExporting) return;
+    state.isExporting = true;
     const btn = $('exportBackupBtn');
-    btn.disabled = true;
+    const preBtn = $('importPreBackupBtn');
+    if (btn) btn.disabled = true;
+    if (preBtn) preBtn.disabled = true;
     try {
+      const flushed = await flushPendingDraftsBeforeExport();
+      if (!flushed) return;
+
+      const metaBefore = await state.db.getBackupMeta();
       const res = await BACKUP.exportBackupZip(state.db);
       triggerBlobDownload(res.blob, res.filename);
-      await state.db.markBackedUp(res.exportedAt);
+
+      const missingCount = Array.isArray(res.missingImages) ? res.missingImages.length : 0;
+      if (missingCount > 0) {
+        state.backupMeta = await state.db.getBackupMeta();
+        renderStorageStatus();
+        showToast(
+          '已匯出部分備份（' + res.noteCount + ' 則便箋、' + res.imageCount +
+          ' 張圖片），但缺少 ' + missingCount + ' 張圖片原檔，未標記為完整備份',
+          'error',
+          { durationMs: 5500 }
+        );
+        return;
+      }
+
+      const markRes = await state.db.markBackedUpIfUnchanged(
+        res.exportedAt,
+        metaBefore.dirtyChanges,
+        metaBefore.lastChangedAt
+      );
       state.backupMeta = await state.db.getBackupMeta();
       renderStorageStatus();
-      showToast(
-        '已匯出備份（' + res.noteCount + ' 則便箋、' + res.imageCount + ' 張圖片）',
-        'success'
-      );
+      if (markRes && !markRes.clearedDirty) {
+        showToast(
+          '已匯出備份（' + res.noteCount + ' 則便箋、' + res.imageCount +
+          ' 張圖片）；匯出期間有新變更，請留意待備份狀態',
+          'success',
+          { durationMs: 4500 }
+        );
+      } else {
+        showToast(
+          '已匯出備份（' + res.noteCount + ' 則便箋、' + res.imageCount + ' 張圖片）',
+          'success'
+        );
+      }
     } catch (err) {
-      showToast(err && err.message ? err.message : '匯出備份失敗', 'error');
+      showToast(err && err.message ? err.message : '匯出備份失敗', 'error', { durationMs: 5500 });
     } finally {
-      btn.disabled = false;
+      state.isExporting = false;
+      if (btn) btn.disabled = false;
+      if (preBtn) preBtn.disabled = false;
     }
   }
 
   async function handleImportFileSelected(file) {
     if (!file) return;
     try {
-      const inspection = await BACKUP.inspectBackupZip(file, state.notes);
+      const latestNotes = await state.db.getAllNotes();
+      state.notes = latestNotes;
+      const inspection = await BACKUP.inspectBackupZip(file, latestNotes, { db: state.db });
       state.pendingImport = inspection;
 
       const exportedText = inspection.exportedAt
         ? '備份時間：' + DOMAIN.formatTimestamp(inspection.exportedAt)
         : '備份時間：未標記';
+      const repairCount = inspection.repairImageCount || 0;
+      const totalImageCount = inspection.foundImageCount + repairCount;
+
       $('importFileInfo').textContent = '檔案：' + inspection.filename + '（' + exportedText + '）';
       $('importAddCount').textContent = String(inspection.plan.summary.addCount);
       $('importUpdateCount').textContent = String(inspection.plan.summary.updateCount);
       $('importSkipCount').textContent = String(inspection.plan.summary.skipCount);
-      $('importImageCount').textContent = String(inspection.foundImageCount);
+      $('importImageCount').textContent = String(totalImageCount);
+
+      const repairSub = $('importRepairSub');
+      if (repairSub) {
+        if (repairCount > 0) {
+          repairSub.textContent = inspection.foundImageCount > 0
+            ? '含補回缺圖 ' + repairCount + ' 張'
+            : '可補回缺圖 ' + repairCount + ' 張';
+          repairSub.classList.remove('hidden');
+        } else {
+          repairSub.textContent = '';
+          repairSub.classList.add('hidden');
+        }
+      }
 
       const warnings = [];
       if (inspection.skippedInvalid > 0) {
@@ -1676,15 +2181,22 @@
         warnBox.classList.add('hidden');
       }
 
-      const nothingToImport =
-        inspection.plan.summary.addCount === 0 && inspection.plan.summary.updateCount === 0;
+      const hasNoteChanges =
+        inspection.plan.summary.addCount > 0 || inspection.plan.summary.updateCount > 0;
+      const nothingToImport = !hasNoteChanges && repairCount === 0;
       $('importConfirmBtn').disabled = nothingToImport;
-      $('importConfirmBtn').textContent = nothingToImport ? '無需更新（本機已是最新）' : '確認合併匯入';
+      if (nothingToImport) {
+        $('importConfirmBtn').textContent = '無需更新（本機已是最新）';
+      } else if (!hasNoteChanges && repairCount > 0) {
+        $('importConfirmBtn').textContent = '補回遺失圖片（' + repairCount + ' 張）';
+      } else {
+        $('importConfirmBtn').textContent = '確認合併匯入';
+      }
 
       $('importModal').classList.remove('hidden');
       document.body.classList.add('modal-open');
     } catch (err) {
-      showToast(err && err.message ? err.message : '無法讀取備份檔', 'error');
+      showToast(err && err.message ? err.message : '無法讀取備份檔', 'error', { durationMs: 5500 });
     }
   }
 
@@ -1702,18 +2214,54 @@
     btn.disabled = true;
     btn.textContent = '匯入中…';
     try {
-      const result = await BACKUP.applyBackupPlan(state.pendingImport, state.db, IMAGES);
-      closeImportModal();
+      const currentInspection = state.pendingImport;
+      const result = await BACKUP.applyBackupPlan(currentInspection, state.db, IMAGES);
+      cardThumbPool.revokeAll();
       await reloadNotesAndRender();
-      showToast(
-        '匯入完成：新增 ' + result.addedCount + ' 則、更新 ' + result.updatedCount +
-        ' 則、還原 ' + result.importedImages + ' 張圖片',
-        'success'
-      );
+
+      const retryRefIds = result.failedReferencedImageIds || [];
+      const retryRepairIds = result.failedRepairImageIds || [];
+      const retryTotal = retryRefIds.length + retryRepairIds.length;
+
+      if (retryTotal > 0) {
+        state.pendingImport = Object.assign({}, currentInspection, {
+          plan: Object.assign({}, currentInspection.plan, {
+            toAdd: [],
+            toUpdate: [],
+            toSkip: [],
+            referencedImageIds: retryRefIds
+          }),
+          repairImageIds: retryRepairIds,
+          repairImageCount: retryRepairIds.length
+        });
+
+        const warnBox = $('importWarningBox');
+        warnBox.textContent =
+          '有 ' + retryTotal + ' 張圖片還原失敗（可能是本機儲存空間不足或檔案損毀）。已成功的便箋與圖片均已保存，可按下方按鈕僅重試失敗圖片。';
+        warnBox.classList.remove('hidden');
+        btn.disabled = false;
+        btn.textContent = '重試失敗圖片（' + retryTotal + ' 張）';
+        showToast(
+          '匯入部分完成：有 ' + retryTotal + ' 張圖片失敗，請確認空間後重試',
+          'error',
+          { durationMs: 5500 }
+        );
+        return;
+      }
+
+      closeImportModal();
+      const parts = [];
+      if (result.addedCount > 0) parts.push('新增 ' + result.addedCount + ' 則');
+      if (result.updatedCount > 0) parts.push('更新 ' + result.updatedCount + ' 則');
+      if (result.importedImages > 0) parts.push('還原 ' + result.importedImages + ' 張圖片');
+      if (result.repairedImages > 0) parts.push('補回 ' + result.repairedImages + ' 張缺圖');
+      if (result.missingInZipImages > 0) parts.push('備份缺少 ' + result.missingInZipImages + ' 張原圖');
+      const summaryText = parts.length > 0 ? parts.join('、') : '完成同步';
+      showToast('匯入完成：' + summaryText, result.missingInZipImages > 0 ? '' : 'success');
     } catch (err) {
       showToast(err && err.message ? err.message : '匯入失敗', 'error');
       btn.disabled = false;
-      btn.textContent = '確認合併匯入';
+      btn.textContent = '重試合併匯入';
     }
   }
 
@@ -1841,6 +2389,9 @@
         }
       }
     });
+    $('composerRetrySaveBtn').addEventListener('click', () => {
+      flushComposerAutoSave(true);
+    });
     $('composerSaveBtn').addEventListener('click', finishComposerNote);
     $('quickComposer').addEventListener('keydown', (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
@@ -1874,7 +2425,9 @@
 
     $('clearFiltersBtn').addEventListener('click', () => {
       state.filters.query = '';
-      state.filters.mode = 'all';
+      if (state.filters.mode !== 'trash') {
+        state.filters.mode = 'all';
+      }
       state.filters.tag = '';
       state.filters.color = '';
       $('searchInput').value = '';
@@ -2073,10 +2626,21 @@
         }
       }
     });
+    $('editorRetrySaveBtn').addEventListener('click', () => {
+      flushEditorAutoSave(true);
+    });
+    $('editorConflictSaveCopyBtn').addEventListener('click', handleEditorConflictSaveCopy);
+    $('editorConflictReloadBtn').addEventListener('click', handleEditorConflictReload);
+    $('editorConflictOverwriteBtn').addEventListener('click', handleEditorConflictOverwrite);
     $('editorTelegramBtn').addEventListener('click', async () => {
       const noteId = state.editor.noteId;
       if (!noteId) return;
-      await flushEditorAutoSave(true);
+      await waitForPendingImages('editor');
+      const res = await flushEditorAutoSave(true);
+      if (!res || !res.ok) {
+        showToast('便箋尚未儲存成功，已取消轉傳，請先處理儲存錯誤', 'error');
+        return;
+      }
       await handleSendNoteToTelegram(noteId, $('editorTelegramBtn'));
     });
     $('editorDeleteBtn').addEventListener('click', handleEditorDeleteClick);
