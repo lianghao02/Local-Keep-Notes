@@ -1,0 +1,90 @@
+/* ==========================================================================
+   本機便箋手帳 — 設計系統 Token
+   對齊來源：design-system/mobile-series/mobile-series.tokens.css (暖紙手帳觸感系)
+   專屬主題：[data-series-app="notes"] 文具暖琥珀焦糖橘
+   ========================================================================== */
+
+:root {
+  color-scheme: light;
+
+  /* Paper & Surface */
+  --series-bg-canvas: #FAF5E8;
+  --series-bg-dot: #E4D7BE;
+  --series-bg-surface: #FFFFFF;
+  --series-bg-surface-warm: #FFFDF7;
+  --series-bg-surface-subtle: #F3ECD9;
+
+  /* Ink & Borders */
+  --series-ink: #1E293B;
+  --series-muted: #475569;
+  --series-on-accent: #FFFFFF;
+  --series-border-strong: #1E293B;
+  --series-border-soft: #D8C8AA;
+  --series-border-warm: #A0773F;
+  --series-focus-ring: #9A6700;
+
+  /* Signature Highlight Gold */
+  --series-gold: #FFD23F;
+  --series-gold-hover: #F5BE20;
+  --series-gold-soft: #FEF6D5;
+  --series-gold-deep: #9A6700;
+
+  /* Status Semantics */
+  --series-success: #166534;
+  --series-success-soft: #EAF7EE;
+  --series-warning: #9A571B;
+  --series-warning-soft: #FDF0D8;
+  --series-danger: #B3261E;
+  --series-danger-soft: #FDECEB;
+  --series-danger-shadow: #7A1A14;
+
+  /* Spacing (Base-8) */
+  --series-space-1: 4px;
+  --series-space-2: 8px;
+  --series-space-3: 12px;
+  --series-space-4: 16px;
+  --series-space-5: 20px;
+  --series-space-6: 24px;
+  --series-space-8: 32px;
+
+  /* Radius */
+  --series-radius-sm: 10px;
+  --series-radius-md: 12px;
+  --series-radius-lg: 16px;
+  --series-radius-sheet: 24px;
+  --series-radius-pill: 999px;
+
+  /* Border Width & Tactile Hard Shadows */
+  --series-border-w-subtle: 1.5px;
+  --series-border-w: 2px;
+  --series-border-w-strong: 2.5px;
+  --series-shadow-card: 0 4px 0 var(--series-border-strong);
+  --series-shadow-control: 0 3px 0 var(--series-border-strong);
+  --series-shadow-chip: 0 2px 0 var(--series-border-strong);
+  --series-shadow-pressed: 0 0 0 var(--series-border-strong);
+
+  /* Sizing & Typography */
+  --series-touch-min: 44px;
+  --series-brand-mark-size: 38px;
+  --series-font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  --series-dot-pattern: radial-gradient(var(--series-bg-dot) 1.25px, transparent 1.25px);
+  --series-dot-size: 24px 24px;
+
+  /* 便箋柔和暖紙色票（均確保與 #1E293B 深墨字維持 WCAG AAA 高對比） */
+  --note-paper: #FFFDF7;
+  --note-butter: #FEF6D5;
+  --note-apricot: #FCE9D6;
+  --note-sage: #E7F3EA;
+  --note-mist: #E7F0FA;
+  --note-lavender: #F0E9FA;
+  --note-rose: #FCE8EC;
+}
+
+/* App Theme: 23_Local-Keep-Notes (本機便箋手帳 - 文具暖琥珀) */
+:root[data-series-app="notes"] {
+  --series-accent: #B45309;
+  --series-accent-hover: #92400E;
+  --series-accent-deep: #78350F;
+  --series-accent-soft: #FEF3C7;
+  --series-brand-mark-bg: #FFD23F;
+}

@@ -1,0 +1,11 @@
+# 作業系統與編輯器暫存
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+*.tmp
+
+# Node / 測試暫存
+node_modules/
+coverage/
+.playwright-artifacts/

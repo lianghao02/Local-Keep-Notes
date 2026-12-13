@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="zh-Hant" data-series-app="notes">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.telegram.org; img-src 'self' blob: data:; style-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self';">
+  <meta name="theme-color" content="#FAF5E8">
+  <meta name="description" content="100% 本機離線圖文便箋手帳，支援剪貼簿貼圖、縮圖網格、大圖燈箱與 ZIP 完整備份">
+  <title>本機便箋手帳</title>
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <!-- 頂部工具列 -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img src="icons/icon.svg" alt="" class="brand-icon" width="38" height="38">
+        <div class="brand-text">
+          <h1 class="brand-title">本機便箋手帳</h1>
+          <span class="brand-sub">資料 100% 留存本機，不上傳雲端</span>
+        </div>
+      </div>
+
+      <div class="search-box" role="search">
+        <span class="search-icon" aria-hidden="true">⌕</span>
+        <input
+          id="searchInput"
+          type="search"
+          class="search-input"
+          placeholder="搜尋標題、內文或標籤…（按 / 聚焦）"
+          aria-label="搜尋便箋"
+          autocomplete="off"
+        >
+        <button
+          id="searchClearBtn"
+          type="button"
+          class="icon-btn-inline hidden"
+          aria-label="清除搜尋文字"
+          title="清除搜尋"
+        >✕</button>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="storageStatusBadge" class="status-pill status-ok" role="status" aria-live="polite">
+          本機已就緒
+        </span>
+        <button id="telegramSettingsBtn" type="button" class="btn btn-secondary" data-testid="telegram-settings-btn" title="設定個人 Telegram Bot 以直接轉傳單張便箋圖文">
+          ✈ TG 設定
+        </button>
+        <button id="exportBackupBtn" type="button" class="btn btn-secondary" data-testid="export-backup-btn">
+          匯出備份
+        </button>
+        <button id="importBackupBtn" type="button" class="btn btn-secondary" data-testid="import-backup-btn">
+          匯入還原
+        </button>
+        <input id="importBackupInput" type="file" accept=".zip,application/zip" class="sr-only">
+      </div>
+    </div>
+  </header>
+
+  <!-- 主要工作區（中上位置：篩選列與便箋卡片牆） -->
+  <main class="workspace">
+    <!-- 篩選與標籤列 -->
+    <section id="filterBar" class="filter-bar" aria-label="篩選便箋">
+      <div class="filter-row">
+        <div class="filter-modes" role="group" aria-label="快速檢視">
+          <button type="button" class="filter-chip is-active" data-filter-mode="all">全部</button>
+          <button type="button" class="filter-chip" data-filter-mode="pinned">📌 已釘選</button>
+          <button type="button" class="filter-chip" data-filter-mode="images">🖼 有圖片</button>
+          <button type="button" class="filter-chip filter-chip-trash" data-filter-mode="trash" data-testid="trash-filter-btn">
+            🗑 垃圾桶 <span id="trashCountBadge">(0)</span>
+          </button>
+        </div>
+
+        <div id="tagFilterList" class="filter-tags" role="group" aria-label="標籤篩選"></div>
+
+        <div id="colorFilterList" class="filter-colors" role="group" aria-label="紙色篩選"></div>
+
+        <div id="noteCountSummary" class="note-count-summary" aria-live="polite">共 0 則便箋</div>
+      </div>
+    </section>
+
+    <!-- 垃圾桶提示橫幅 -->
+    <section id="trashBanner" class="trash-banner hidden" aria-live="polite">
+      <p class="trash-banner-text">🗑 垃圾桶內的便箋可隨時按「復原」救回，或選擇永久刪除以釋放本機圖片空間。</p>
+      <button id="emptyTrashBtn" type="button" class="btn btn-danger-ghost" data-confirm-step="0" data-testid="empty-trash-btn">
+        清空垃圾桶
+      </button>
+    </section>
+
+    <!-- 已釘選區塊 -->
+    <section id="pinnedSection" class="notes-section hidden" aria-labelledby="pinnedHeading">
+      <h2 id="pinnedHeading" class="section-label">📌 已釘選（拖曳便箋可調整順序）</h2>
+      <div id="pinnedGrid" class="notes-grid" data-testid="pinned-grid" data-group="pinned"></div>
+    </section>
+
+    <!-- 其他便箋區塊 -->
+    <section id="otherSection" class="notes-section hidden" aria-labelledby="otherHeading">
+      <h2 id="otherHeading" class="section-label">其他便箋（拖曳便箋可調整順序）</h2>
+      <div id="otherGrid" class="notes-grid" data-testid="other-grid" data-group="other"></div>
+    </section>
+
+    <!-- 空狀態 -->
+    <section id="emptyState" class="empty-state" aria-live="polite">
+      <div class="empty-card">
+        <p id="emptyStateTitle" class="empty-title">還沒有任何便箋</p>
+        <p id="emptyStateDesc" class="empty-desc">
+          在底部常駐欄輸入文字，或直接按 Ctrl+V 貼上截圖、把外部圖片拖進視窗，就會自動保存在本機瀏覽器資料庫。
+        </p>
+        <button id="clearFiltersBtn" type="button" class="btn btn-secondary hidden">清除全部篩選條件</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- 底部常駐快速新增便箋列 -->
+  <section class="composer-dock" aria-label="快速新增便箋">
+    <div id="quickComposer" class="composer-card" data-note-color="paper" data-expanded="false">
+      <div class="composer-header">
+        <input
+          id="composerTitleInput"
+          type="text"
+          class="composer-title-input"
+          placeholder="標題（選填）"
+          aria-label="便箋標題"
+          maxlength="120"
+        >
+        <button
+          id="composerPinBtn"
+          type="button"
+          class="chip-btn"
+          aria-pressed="false"
+          title="釘選置頂"
+          data-testid="composer-pin-btn"
+        >📌 釘選</button>
+      </div>
+
+      <div class="composer-collapsed-row">
+        <textarea
+          id="composerBodyInput"
+          class="composer-body-input"
+          rows="1"
+          placeholder="快速新增便箋：輸入文字，或直接按 Ctrl+V 貼上截圖…"
+          aria-label="便箋內容"
+        ></textarea>
+        <div class="composer-compact-actions">
+          <button id="composerQuickImageBtn" type="button" class="btn btn-ghost" title="從電腦選擇圖片加入便箋">
+            🖼 加圖片
+          </button>
+          <button id="composerExpandBtn" type="button" class="btn btn-primary">
+            ＋ 展開新增
+          </button>
+        </div>
+      </div>
+
+      <!-- 核取方塊待辦清單區（清單模式顯示） -->
+      <div id="composerChecklistWrap" class="checklist-wrap hidden" aria-label="待辦清單項目">
+        <div id="composerChecklistList" class="checklist-list"></div>
+        <button id="composerAddCheckItemBtn" type="button" class="checklist-add-btn">
+          ＋ 新增待辦項目
+        </button>
+      </div>
+
+      <!-- 預覽待存縮圖區 -->
+      <div id="composerImages" class="draft-images hidden" aria-label="已附加圖片"></div>
+
+      <!-- 標籤編輯區 -->
+      <div class="composer-tags-row">
+        <div id="composerTagsList" class="tag-pills"></div>
+        <input
+          id="composerTagInput"
+          type="text"
+          class="tag-inline-input"
+          placeholder="+ 輸入標籤按 Enter"
+          aria-label="新增標籤"
+          maxlength="24"
+        >
+      </div>
+      <div id="composerTagSuggestions" class="tag-suggestions hidden" aria-label="快速選取既有標籤"></div>
+
+      <!-- 底部工具與操作列 -->
+      <div class="composer-footer">
+        <div class="composer-tools">
+          <button id="composerChecklistToggleBtn" type="button" class="btn btn-ghost" aria-pressed="false" data-testid="composer-checklist-toggle">
+            ☑ 待辦清單
+          </button>
+          <button id="composerAddImageBtn" type="button" class="btn btn-ghost" data-testid="composer-add-image-btn">
+            🖼 加圖片
+          </button>
+          <input id="composerImageInput" type="file" accept="image/*" multiple class="sr-only">
+          <div id="composerColorPicker" class="color-picker" role="radiogroup" aria-label="選擇便箋紙色"></div>
+        </div>
+
+        <div class="composer-submit-group">
+          <span id="composerAutoSaveStatus" class="autosave-status" aria-live="polite">輸入或貼圖會自動儲存</span>
+          <button id="composerSaveBtn" type="button" class="btn btn-primary" data-testid="composer-save-btn">
+            完成
+          </button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 便箋編輯彈窗 -->
+  <div id="editorModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="editorModalTitle">
+    <div id="editorDialog" class="modal-card editor-dialog" data-note-color="paper">
+      <div class="modal-header">
+        <h2 id="editorModalTitle" class="sr-only">編輯便箋</h2>
+        <input
+          id="editorTitleInput"
+          type="text"
+          class="composer-title-input"
+          placeholder="標題（選填）"
+          aria-label="編輯便箋標題"
+          maxlength="120"
+        >
+        <div class="editor-header-actions">
+          <button id="editorPinBtn" type="button" class="chip-btn" aria-pressed="false" title="釘選置頂">📌 釘選</button>
+          <button id="editorCloseBtn" type="button" class="icon-btn" aria-label="關閉編輯視窗" title="關閉（Esc）">✕</button>
+        </div>
+      </div>
+
+      <div class="modal-body">
+        <textarea
+          id="editorBodyInput"
+          class="composer-body-input editor-body-input"
+          rows="6"
+          placeholder="寫下便箋內容，也可直接 Ctrl+V 貼圖或拖曳圖片至此…"
+          aria-label="編輯便箋內容"
+        ></textarea>
+
+        <div id="editorChecklistWrap" class="checklist-wrap hidden" aria-label="編輯待辦清單">
+          <div id="editorChecklistList" class="checklist-list"></div>
+          <button id="editorAddCheckItemBtn" type="button" class="checklist-add-btn">
+            ＋ 新增待辦項目
+          </button>
+        </div>
+
+        <div id="editorImages" class="draft-images hidden" aria-label="便箋圖片清單"></div>
+
+        <div class="composer-tags-row">
+          <div id="editorTagsList" class="tag-pills"></div>
+          <input
+            id="editorTagInput"
+            type="text"
+            class="tag-inline-input"
+            placeholder="+ 輸入標籤按 Enter"
+            aria-label="編輯便箋標籤"
+            maxlength="24"
+          >
+        </div>
+        <div id="editorTagSuggestions" class="tag-suggestions hidden" aria-label="快速選取既有標籤"></div>
+
+        <div id="editorTimestamp" class="editor-meta-line"></div>
+      </div>
+
+      <div class="modal-footer editor-footer">
+        <div class="composer-tools">
+          <button id="editorChecklistToggleBtn" type="button" class="btn btn-ghost" aria-pressed="false" data-testid="editor-checklist-toggle">
+            ☑ 待辦清單
+          </button>
+          <button id="editorAddImageBtn" type="button" class="btn btn-ghost">🖼 加圖片</button>
+          <input id="editorImageInput" type="file" accept="image/*" multiple class="sr-only">
+          <div id="editorColorPicker" class="color-picker" role="radiogroup" aria-label="切換便箋紙色"></div>
+        </div>
+
+        <div class="editor-footer-right">
+          <span id="editorAutoSaveStatus" class="autosave-status" aria-live="polite">變更自動儲存</span>
+          <button id="editorTelegramBtn" type="button" class="btn btn-secondary" data-testid="editor-telegram-btn">
+            ✈ 傳到 TG
+          </button>
+          <button id="editorDeleteBtn" type="button" class="btn btn-danger-ghost">
+            移至垃圾桶
+          </button>
+          <button id="editorSaveBtn" type="button" class="btn btn-primary" data-testid="editor-save-btn">
+            完成
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ZIP 備份匯入預覽確認彈窗 -->
+  <div id="importModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="importModalTitle">
+    <div class="modal-card import-dialog">
+      <div class="modal-header">
+        <h2 id="importModalTitle" class="modal-title">匯入備份預覽與確認</h2>
+        <button id="importCloseBtn" type="button" class="icon-btn" aria-label="關閉匯入預覽">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <p id="importFileInfo" class="import-file-info"></p>
+        <div class="import-stats-grid">
+          <div class="stat-box stat-add">
+            <span class="stat-label">預計新增</span>
+            <strong id="importAddCount" class="stat-value">0</strong>
+          </div>
+          <div class="stat-box stat-update">
+            <span class="stat-label">較新覆蓋</span>
+            <strong id="importUpdateCount" class="stat-value">0</strong>
+          </div>
+          <div class="stat-box stat-skip">
+            <span class="stat-label">本機較新略過</span>
+            <strong id="importSkipCount" class="stat-value">0</strong>
+          </div>
+          <div class="stat-box stat-img">
+            <span class="stat-label">匯入圖片</span>
+            <strong id="importImageCount" class="stat-value">0</strong>
+          </div>
+        </div>
+        <p id="importWarningBox" class="import-warning hidden"></p>
+        <p class="import-note">
+          合併規則：只新增本機沒有的便箋，以及備份內更新時間較新的便箋；本機較新的便箋會自動保留不被覆寫。
+        </p>
+      </div>
+
+      <div class="modal-footer import-footer">
+        <button id="importPreBackupBtn" type="button" class="btn btn-secondary">
+          先匯出目前資料留底
+        </button>
+        <div class="editor-footer-right">
+          <button id="importCancelBtn" type="button" class="btn btn-ghost">取消</button>
+          <button id="importConfirmBtn" type="button" class="btn btn-primary" data-testid="import-confirm-btn">
+            確認合併匯入
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Telegram 轉傳設定彈窗 -->
+  <div id="telegramModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="telegramModalTitle">
+    <div class="modal-card tg-dialog">
+      <div class="modal-header">
+        <h2 id="telegramModalTitle" class="modal-title">✈ Telegram 圖文轉傳設定</h2>
+        <button id="tgCloseBtn" type="button" class="icon-btn" aria-label="關閉 Telegram 設定">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <p class="tg-desc">
+          設定你個人的 Telegram Bot 後，即可直接把單張便箋的文字、待辦清單與圖片轉傳至你的 Telegram（不打包 ZIP）。憑證僅留存於本機，絕不寫入備份檔。
+        </p>
+
+        <label class="form-field">
+          <span class="form-label">Bot Token（向 @BotFather 申請）</span>
+          <input id="tgBotTokenInput" type="password" class="form-input" placeholder="例如：123456789:AAH..." autocomplete="off">
+        </label>
+
+        <label class="form-field">
+          <span class="form-label">目標 Chat ID（個人對話或私人頻道 ID）</span>
+          <input id="tgChatIdInput" type="text" class="form-input" placeholder="例如：987654321 或 -1001234567890" autocomplete="off">
+        </label>
+
+        <label class="form-checkbox-row">
+          <input id="tgRememberInput" type="checkbox">
+          <span>記住在這台瀏覽器（僅建議私人裝置勾選；不勾選則關閉分頁自動清除）</span>
+        </label>
+
+        <p id="tgStatusMsg" class="tg-status-msg" aria-live="polite"></p>
+      </div>
+
+      <div class="modal-footer import-footer">
+        <div class="composer-tools">
+          <button id="tgTestBtn" type="button" class="btn btn-secondary">測試連線</button>
+          <button id="tgClearBtn" type="button" class="btn btn-danger-ghost">清除設定</button>
+        </div>
+        <div class="editor-footer-right">
+          <button id="tgCancelBtn" type="button" class="btn btn-ghost">取消</button>
+          <button id="tgSaveBtn" type="button" class="btn btn-primary" data-testid="tg-save-btn">儲存設定</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 雙層舞台全螢幕大圖燈箱 -->
+  <div id="lightboxModal" class="lightbox-backdrop hidden" role="dialog" aria-modal="true" aria-label="圖片大圖預覽">
+    <div class="lightbox-topbar">
+      <div class="lightbox-info">
+        <span id="lightboxCounter" class="lightbox-pill">1 / 1</span>
+        <span id="lightboxTitle" class="lightbox-filename"></span>
+        <span id="lightboxMeta" class="lightbox-meta"></span>
+      </div>
+      <div class="lightbox-controls">
+        <button id="lightboxZoomOutBtn" type="button" class="lb-btn" title="縮小（-）" aria-label="縮小">－</button>
+        <span id="lightboxZoomLabel" class="lightbox-zoom-label">100%</span>
+        <button id="lightboxZoomInBtn" type="button" class="lb-btn" title="放大（+）" aria-label="放大">＋</button>
+        <button id="lightboxFitBtn" type="button" class="lb-btn" title="重設縮放與位置（0）">重設</button>
+        <button id="lightboxRotateLeftBtn" type="button" class="lb-btn" title="向左旋轉 90°">↺ 左轉</button>
+        <button id="lightboxRotateRightBtn" type="button" class="lb-btn" title="向右旋轉 90°（R）">↻ 右轉</button>
+        <button id="lightboxDownloadBtn" type="button" class="lb-btn" title="下載原始圖片">下載原圖</button>
+        <button id="lightboxCloseBtn" type="button" class="lb-btn lb-btn-close" title="關閉預覽（Esc）" aria-label="關閉大圖預覽">✕ 關閉</button>
+      </div>
+    </div>
+
+    <div id="lightboxViewport" class="lightbox-viewport">
+      <button id="lightboxPrevBtn" type="button" class="lb-nav-btn lb-prev hidden" aria-label="上一張圖片" title="上一張（←）">‹</button>
+
+      <!-- 外層控平移與縮放，內層獨立控旋轉，避免旋轉後拖曳方向反向 -->
+      <div id="lightboxPanZoomLayer" class="lightbox-pan-zoom">
+        <div id="lightboxRotateLayer" class="lightbox-rotate">
+          <img id="lightboxImg" class="lightbox-img" alt="預覽大圖" draggable="false">
+        </div>
+      </div>
+
+      <button id="lightboxNextBtn" type="button" class="lb-nav-btn lb-next hidden" aria-label="下一張圖片" title="下一張（→）">›</button>
+    </div>
+
+    <div id="lightboxThumbStrip" class="lightbox-thumb-strip hidden" aria-label="本張便箋其他圖片"></div>
+  </div>
+
+  <!-- 全頁拖曳圖片提示層 -->
+  <div id="globalDropOverlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-box">
+      <p class="drop-overlay-title">放開滑鼠即可加入圖片</p>
+      <p class="drop-overlay-sub">支援多張圖片同時加入便箋，100% 本機保存</p>
+    </div>
+  </div>
+
+  <!-- 輕量提示吐司 -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- 固定順序載入本機腳本（完全相容 file:// 直開與離線 PWA） -->
+  <script src="vendor/jszip.min.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/domain.js"></script>
+  <script src="js/db.js"></script>
+  <script src="js/images.js"></script>
+  <script src="js/backup.js"></script>
+  <script src="js/telegram.js"></script>
+  <script src="js/lightbox.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

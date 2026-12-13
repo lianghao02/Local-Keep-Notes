@@ -1,0 +1,31 @@
+{
+  "name": "本機便箋手帳",
+  "short_name": "便箋手帳",
+  "description": "100% 本機離線圖文便箋紀錄，支援剪貼簿貼圖、縮圖網格、燈箱預覽與 ZIP 完整備份",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FAF5E8",
+  "theme_color": "#FAF5E8",
+  "lang": "zh-Hant",
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

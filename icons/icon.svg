@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="本機便箋手帳圖示">
+  <rect x="8" y="8" width="112" height="112" rx="24" fill="#FAF5E8" stroke="#1E293B" stroke-width="6"/>
+  <rect x="26" y="24" width="76" height="80" rx="12" fill="#FFFDF7" stroke="#1E293B" stroke-width="5"/>
+  <path d="M26 36C26 29.373 31.373 24 38 24H90C96.627 24 102 29.373 102 36V44H26V36Z" fill="#B45309" stroke="#1E293B" stroke-width="5"/>
+  <circle cx="84" cy="34" r="5" fill="#FFD23F" stroke="#1E293B" stroke-width="2.5"/>
+  <rect x="38" y="54" width="52" height="26" rx="6" fill="#FEF6D5" stroke="#1E293B" stroke-width="3.5"/>
+  <circle cx="51" cy="64" r="4" fill="#B45309"/>
+  <path d="M41 78L56 66L67 74L75 67L88 78" fill="none" stroke="#1E293B" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="38" y1="90" x2="72" y2="90" stroke="#1E293B" stroke-width="4" stroke-linecap="round"/>
+  <line x1="38" y1="97" x2="58" y2="97" stroke="#475569" stroke-width="3.5" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,2254 @@
+/* ==========================================================================
+   本機便箋手帳 — 主互動控制器
+   特色：零行內 on* 事件委派、安全 DOM 渲染、Ctrl+V 貼圖、拖曳多圖、ZIP 驗證預覽合併
+   ========================================================================== */
+(function (root) {
+  'use strict';
+
+  const CONFIG = root.KeepNotesConfig;
+  const DOMAIN = root.KeepNotesDomain;
+  const DBClass = root.KeepNotesDB;
+  const IMAGES = root.KeepNotesImages;
+  const BACKUP = root.KeepNotesBackup;
+  const TELEGRAM = root.KeepNotesTelegram;
+  const LightboxClass = root.KeepNotesLightbox;
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  const state = {
+    db: new DBClass(),
+    dbStatus: null,
+    backupMeta: { dirtyChanges: 0, lastBackupAt: 0, lastChangedAt: 0 },
+    notes: [],
+    filters: {
+      query: '',
+      mode: 'all', // 'all' | 'pinned' | 'images'
+      tag: '',
+      color: ''
+    },
+    composer: {
+      expanded: false,
+      mode: 'text', // 'text' | 'checklist'
+      checklist: [],
+      color: 'paper',
+      pinned: false,
+      tags: [],
+      images: [], // Array<{ meta, dbRecord, previewUrl, savedInDb }>
+      removedImageIds: [],
+      draftNoteId: null,
+      draftCreatedAt: null,
+      draftSortOrder: null,
+      autoSaveTimer: null,
+      isSaving: false,
+      pendingSave: false,
+      isComposing: false
+    },
+    editor: {
+      noteId: null,
+      mode: 'text',
+      checklist: [],
+      color: 'paper',
+      pinned: false,
+      tags: [],
+      images: [], // Array<{ meta, dbRecord?, previewUrl, savedInDb }>
+      removedImageIds: [],
+      autoSaveTimer: null,
+      isSaving: false,
+      pendingSave: false,
+      isComposing: false
+    },
+    pendingImport: null,
+    pendingTelegramNoteId: null,
+    dragDepth: 0,
+    draggingNoteId: null,
+    draggingNotePinned: null,
+    permDeleteConfirmId: null,
+    permDeleteConfirmTimer: null,
+    emptyTrashConfirmTimer: null
+  };
+
+  const cardThumbPool = new IMAGES.ImageUrlPool();
+  const draftThumbPool = new IMAGES.ImageUrlPool();
+  let lightbox = null;
+  let cardRenderSeq = 0;
+
+  /* ------------------------------------------------------------------------
+     輕量白話 Toast 通知（支援 5 秒復原動作按鈕）與安全網址渲染
+     ------------------------------------------------------------------------ */
+  function showToast(message, type, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const duration = Number(opts.durationMs) > 0 ? Number(opts.durationMs) : 3400;
+    const container = $('toastContainer');
+    const div = document.createElement('div');
+    div.className = 'toast' + (type ? ' toast-' + type : '');
+
+    const textSpan = document.createElement('span');
+    textSpan.textContent = message;
+    div.appendChild(textSpan);
+
+    let timer = null;
+    if (opts.actionLabel && typeof opts.onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'toast-undo-btn';
+      btn.setAttribute('data-testid', 'toast-undo-btn');
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', () => {
+        if (timer) clearTimeout(timer);
+        div.remove();
+        opts.onAction();
+      });
+      div.appendChild(btn);
+    }
+
+    container.appendChild(div);
+    timer = setTimeout(() => {
+      div.remove();
+    }, duration);
+  }
+
+  function appendLinkedText(parentEl, text) {
+    const tokens = DOMAIN.tokenizeTextWithUrls(text);
+    for (const token of tokens) {
+      if (token.type === 'url') {
+        const a = document.createElement('a');
+        a.className = 'note-link';
+        a.href = token.href;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = token.value;
+        parentEl.appendChild(a);
+      } else {
+        parentEl.appendChild(document.createTextNode(token.value));
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     待辦清單編輯元件（底部新增與編輯彈窗共用）
+     ------------------------------------------------------------------------ */
+  function renderChecklistEditor(items, listEl, draftObj, onAutoSave, focusIndex) {
+    listEl.textContent = '';
+    items.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'checklist-item' + (item.done ? ' is-done' : '');
+
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.className = 'checklist-checkbox';
+      cb.checked = Boolean(item.done);
+      cb.setAttribute('aria-label', '勾選待辦項目');
+      cb.addEventListener('change', () => {
+        item.done = cb.checked;
+        row.classList.toggle('is-done', item.done);
+        onAutoSave(true);
+      });
+
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'checklist-text-input';
+      input.value = item.text || '';
+      input.placeholder = '輸入待辦事項…（按 Enter 新增下一項）';
+      input.setAttribute('aria-label', '待辦事項內容');
+      input.addEventListener('compositionstart', () => { draftObj.isComposing = true; });
+      input.addEventListener('compositionend', () => {
+        draftObj.isComposing = false;
+        item.text = input.value;
+        onAutoSave(false);
+      });
+      input.addEventListener('input', () => {
+        item.text = input.value;
+        onAutoSave(false);
+      });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey && !draftObj.isComposing) {
+          event.preventDefault();
+          items.splice(idx + 1, 0, { id: DOMAIN.generateId('chk'), text: '', done: false });
+          renderChecklistEditor(items, listEl, draftObj, onAutoSave, idx + 1);
+          onAutoSave(true);
+        } else if (event.key === 'Backspace' && !input.value && items.length > 1) {
+          event.preventDefault();
+          items.splice(idx, 1);
+          renderChecklistEditor(items, listEl, draftObj, onAutoSave, Math.max(0, idx - 1));
+          onAutoSave(true);
+        }
+      });
+
+      const rmBtn = document.createElement('button');
+      rmBtn.type = 'button';
+      rmBtn.className = 'checklist-remove-btn';
+      rmBtn.setAttribute('aria-label', '移除此待辦項目');
+      rmBtn.textContent = '✕';
+      rmBtn.addEventListener('click', () => {
+        items.splice(idx, 1);
+        if (items.length === 0) {
+          items.push({ id: DOMAIN.generateId('chk'), text: '', done: false });
+        }
+        renderChecklistEditor(items, listEl, draftObj, onAutoSave);
+        onAutoSave(true);
+      });
+
+      row.appendChild(cb);
+      row.appendChild(input);
+      row.appendChild(rmBtn);
+      listEl.appendChild(row);
+
+      if (focusIndex === idx) {
+        setTimeout(() => input.focus(), 0);
+      }
+    });
+  }
+
+  function toggleDraftChecklistMode(target) {
+    const isEditor = target === 'editor';
+    const draft = isEditor ? state.editor : state.composer;
+    const bodyEl = $(isEditor ? 'editorBodyInput' : 'composerBodyInput');
+
+    if (!isEditor && !state.composer.expanded) {
+      setComposerExpanded(true);
+    }
+
+    if (draft.mode === 'text') {
+      const converted = DOMAIN.textToChecklist(bodyEl.value);
+      draft.checklist = converted.length > 0
+        ? converted
+        : [{ id: DOMAIN.generateId('chk'), text: '', done: false }];
+      draft.mode = 'checklist';
+      if (isEditor) {
+        renderEditorDraftUI(draft.checklist.length - 1);
+        scheduleEditorAutoSave(true);
+      } else {
+        renderComposerDraftUI(draft.checklist.length - 1);
+        scheduleComposerAutoSave(true);
+      }
+    } else {
+      bodyEl.value = DOMAIN.checklistToText(draft.checklist);
+      draft.checklist = [];
+      draft.mode = 'text';
+      if (isEditor) {
+        renderEditorDraftUI();
+        scheduleEditorAutoSave(true);
+      } else {
+        renderComposerDraftUI();
+        scheduleComposerAutoSave(true);
+      }
+      bodyEl.focus();
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     色票選擇器渲染（新增／編輯／篩選共用）
+     ------------------------------------------------------------------------ */
+  function renderColorPicker(container, selectedColor, onSelect) {
+    container.textContent = '';
+    for (const color of CONFIG.NOTE_COLORS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'color-swatch';
+      btn.setAttribute('data-note-color', color.id);
+      btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-checked', String(selectedColor === color.id));
+      btn.setAttribute('aria-label', '紙色：' + color.label);
+      btn.title = color.label;
+      btn.addEventListener('click', () => onSelect(color.id));
+      container.appendChild(btn);
+    }
+  }
+
+  function renderColorFilterList() {
+    const container = $('colorFilterList');
+    container.textContent = '';
+    for (const color of CONFIG.NOTE_COLORS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'color-swatch filter-color-dot' + (state.filters.color === color.id ? ' is-active' : '');
+      btn.setAttribute('data-note-color', color.id);
+      btn.setAttribute('data-filter-color', color.id);
+      btn.setAttribute('aria-pressed', String(state.filters.color === color.id));
+      btn.setAttribute('aria-label', '篩選紙色：' + color.label);
+      btn.title = '篩選「' + color.label + '」紙色';
+      container.appendChild(btn);
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     狀態膠囊更新（本機狀態與未備份提醒）
+     ------------------------------------------------------------------------ */
+  function renderStorageStatus() {
+    const badge = $('storageStatusBadge');
+    badge.className = 'status-pill';
+
+    if (state.dbStatus && state.dbStatus.mode === 'memory') {
+      badge.classList.add('status-danger');
+      badge.textContent = '暫存模式（請匯出 ZIP）';
+      badge.title = '瀏覽器限制 IndexedDB（' + state.dbStatus.fallbackReason + '），關閉分頁前請務必匯出 ZIP 備份。';
+      return;
+    }
+
+    const dirty = state.backupMeta.dirtyChanges || 0;
+    if (dirty > 0 && state.notes.length > 0) {
+      badge.classList.add('status-warn');
+      badge.textContent = '本機已自動儲存・有變更待備份';
+      badge.title = '所有變更已自動寫入本機瀏覽器資料庫，建議定期點「匯出備份」留存 ZIP 檔案。';
+      return;
+    }
+
+    badge.classList.add('status-ok');
+    if (state.backupMeta.lastBackupAt) {
+      badge.textContent = '本機已存・已備份';
+      badge.title = '上次備份時間：' + DOMAIN.formatTimestamp(state.backupMeta.lastBackupAt);
+    } else {
+      badge.textContent = '本機已就緒';
+      badge.title = '所有便箋與圖片僅存放於這台裝置的瀏覽器本機資料庫。';
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     標籤膠囊與既有標籤快速建議（新增與編輯共用）
+     ------------------------------------------------------------------------ */
+  function renderDraftTags(tags, listEl, suggestionsEl, onRemove, onAdd) {
+    listEl.textContent = '';
+    for (const tag of tags) {
+      const pill = document.createElement('span');
+      pill.className = 'tag-pill';
+      const label = document.createElement('span');
+      label.textContent = '#' + tag;
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'tag-pill-remove';
+      removeBtn.setAttribute('aria-label', '移除標籤 ' + tag);
+      removeBtn.textContent = '×';
+      removeBtn.addEventListener('click', () => onRemove(tag));
+      pill.appendChild(label);
+      pill.appendChild(removeBtn);
+      listEl.appendChild(pill);
+    }
+
+    const existingStats = DOMAIN.collectTagStats(state.notes);
+    const currentSet = new Set(tags.map((t) => t.toLowerCase()));
+    const available = existingStats.filter((item) => !currentSet.has(item.name.toLowerCase())).slice(0, 8);
+
+    suggestionsEl.textContent = '';
+    if (available.length === 0) {
+      suggestionsEl.classList.add('hidden');
+      return;
+    }
+
+    suggestionsEl.classList.remove('hidden');
+    const hint = document.createElement('span');
+    hint.className = 'tag-suggest-label';
+    hint.textContent = '常用標籤：';
+    suggestionsEl.appendChild(hint);
+
+    for (const item of available) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tag-suggest-btn';
+      btn.textContent = '+ ' + item.name;
+      btn.addEventListener('click', () => onAdd(item.name));
+      suggestionsEl.appendChild(btn);
+    }
+  }
+
+  function appendTagsToArray(targetArray, rawInput) {
+    const parsed = DOMAIN.parseTagsInput([...targetArray, ...DOMAIN.parseTagsInput(rawInput)]);
+    targetArray.length = 0;
+    for (const t of parsed) targetArray.push(t);
+  }
+
+  /* ------------------------------------------------------------------------
+     草稿縮圖列表渲染（新增與編輯共用）
+     ------------------------------------------------------------------------ */
+  function renderDraftImages(images, containerEl, onPreview, onRemove) {
+    containerEl.textContent = '';
+    if (!images || images.length === 0) {
+      containerEl.classList.add('hidden');
+      return;
+    }
+    containerEl.classList.remove('hidden');
+
+    images.forEach((entry, idx) => {
+      const item = document.createElement('div');
+      item.className = 'draft-thumb-item';
+
+      const thumbBtn = document.createElement('button');
+      thumbBtn.type = 'button';
+      thumbBtn.className = 'draft-thumb-btn';
+      thumbBtn.setAttribute('aria-label', '點開預覽圖片 ' + entry.meta.name);
+      thumbBtn.title = '點開大圖預覽：' + entry.meta.name;
+      thumbBtn.addEventListener('click', () => onPreview(idx));
+
+      const img = document.createElement('img');
+      img.className = 'draft-thumb-img';
+      img.alt = entry.meta.name;
+      img.draggable = false;
+      if (entry.previewUrl) {
+        img.src = entry.previewUrl;
+      }
+      thumbBtn.appendChild(img);
+
+      const removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'draft-thumb-remove';
+      removeBtn.setAttribute('aria-label', '移除圖片 ' + entry.meta.name);
+      removeBtn.title = '移除圖片';
+      removeBtn.textContent = '✕';
+      removeBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        onRemove(idx);
+      });
+
+      item.appendChild(thumbBtn);
+      item.appendChild(removeBtn);
+      containerEl.appendChild(item);
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     快速新增便箋（Composer）
+     ------------------------------------------------------------------------ */
+  function setAutoSaveStatus(elId, text, mode) {
+    const el = $(elId);
+    if (!el) return;
+    el.textContent = text;
+    el.className = 'autosave-status' + (mode ? ' is-' + mode : '');
+  }
+
+  function setComposerExpanded(expanded) {
+    state.composer.expanded = Boolean(expanded);
+    const card = $('quickComposer');
+    card.setAttribute('data-expanded', String(state.composer.expanded));
+    if (state.composer.expanded) {
+      renderComposerDraftUI();
+    }
+  }
+
+  function renderComposerDraftUI(focusCheckIndex) {
+    const card = $('quickComposer');
+    card.setAttribute('data-note-color', state.composer.color);
+    $('composerPinBtn').setAttribute('aria-pressed', String(state.composer.pinned));
+
+    const isChecklist = state.composer.mode === 'checklist';
+    $('composerChecklistToggleBtn').setAttribute('aria-pressed', String(isChecklist));
+    $('composerBodyInput').classList.toggle('hidden', isChecklist && state.composer.expanded);
+    $('composerChecklistWrap').classList.toggle('hidden', !isChecklist || !state.composer.expanded);
+    if (isChecklist && state.composer.expanded) {
+      renderChecklistEditor(
+        state.composer.checklist,
+        $('composerChecklistList'),
+        state.composer,
+        scheduleComposerAutoSave,
+        focusCheckIndex
+      );
+    }
+
+    renderColorPicker($('composerColorPicker'), state.composer.color, (colorId) => {
+      state.composer.color = colorId;
+      renderComposerDraftUI();
+      scheduleComposerAutoSave(true);
+    });
+
+    renderDraftTags(
+      state.composer.tags,
+      $('composerTagsList'),
+      $('composerTagSuggestions'),
+      (tagToRemove) => {
+        state.composer.tags = state.composer.tags.filter((t) => t !== tagToRemove);
+        renderComposerDraftUI();
+        scheduleComposerAutoSave(true);
+      },
+      (tagToAdd) => {
+        appendTagsToArray(state.composer.tags, tagToAdd);
+        renderComposerDraftUI();
+        scheduleComposerAutoSave(true);
+      }
+    );
+
+    renderDraftImages(
+      state.composer.images,
+      $('composerImages'),
+      (idx) => {
+        const metas = state.composer.images.map((item) => item.meta);
+        const byId = new Map(state.composer.images.map((item) => [item.meta.id, item.dbRecord]));
+        lightbox.open(metas, idx, async (meta) => byId.get(meta.id) || (await state.db.getImage(meta.id)));
+      },
+      (idx) => {
+        const removed = state.composer.images.splice(idx, 1)[0];
+        if (removed) {
+          draftThumbPool.revoke('composer:' + removed.meta.id);
+          if (removed.savedInDb) {
+            state.composer.removedImageIds.push(removed.meta.id);
+          }
+        }
+        renderComposerDraftUI();
+        scheduleComposerAutoSave(true);
+      }
+    );
+  }
+
+  function resetComposer(collapse) {
+    if (state.composer.autoSaveTimer) {
+      clearTimeout(state.composer.autoSaveTimer);
+      state.composer.autoSaveTimer = null;
+    }
+    $('composerTitleInput').value = '';
+    $('composerBodyInput').value = '';
+    $('composerTagInput').value = '';
+    state.composer.mode = 'text';
+    state.composer.checklist = [];
+    state.composer.color = 'paper';
+    state.composer.pinned = false;
+    state.composer.tags = [];
+    state.composer.removedImageIds = [];
+    state.composer.draftNoteId = null;
+    state.composer.draftCreatedAt = null;
+    state.composer.draftSortOrder = null;
+    state.composer.pendingSave = false;
+    for (const img of state.composer.images) {
+      draftThumbPool.revoke('composer:' + img.meta.id);
+    }
+    state.composer.images = [];
+    setAutoSaveStatus('composerAutoSaveStatus', '輸入或貼圖會自動儲存', '');
+    renderComposerDraftUI();
+    if (collapse) {
+      setComposerExpanded(false);
+    }
+  }
+
+  async function addFilesToDraft(files, target) {
+    const isEditor = target === 'editor';
+    const targetImages = isEditor ? state.editor.images : state.composer.images;
+    const prefix = isEditor ? 'editor:' : 'composer:';
+
+    const { files: imageFiles, ignoredCount } = IMAGES.extractImageFilesFromFileList(files);
+    if (ignoredCount > 0) {
+      showToast('已略過 ' + ignoredCount + ' 個非圖片檔案', 'error');
+    }
+    if (imageFiles.length === 0) return;
+
+    if (!isEditor && !state.composer.expanded) {
+      setComposerExpanded(true);
+    }
+
+    let added = 0;
+    for (const file of imageFiles) {
+      if (targetImages.length >= CONFIG.IMAGE_LIMITS.maxImagesPerNote) {
+        showToast('單張便箋最多附加 ' + CONFIG.IMAGE_LIMITS.maxImagesPerNote + ' 張圖片', 'error');
+        break;
+      }
+      try {
+        const processed = await IMAGES.processImageBlob(file, file.name);
+        const previewUrl = draftThumbPool.getOrCreate(
+          prefix + processed.meta.id,
+          processed.dbRecord.thumbBlob || processed.dbRecord.blob
+        );
+        targetImages.push({
+          meta: processed.meta,
+          dbRecord: processed.dbRecord,
+          previewUrl,
+          savedInDb: false
+        });
+        added += 1;
+      } catch (err) {
+        showToast(err && err.message ? err.message : '圖片處理失敗', 'error');
+      }
+    }
+
+    if (added > 0) {
+      if (isEditor) {
+        renderEditorDraftUI();
+        scheduleEditorAutoSave(true);
+      } else {
+        renderComposerDraftUI();
+        scheduleComposerAutoSave(true);
+      }
+      showToast('已加入 ' + added + ' 張圖片並自動儲存', 'success');
+    }
+  }
+
+  function scheduleComposerAutoSave(immediate) {
+    if (state.composer.autoSaveTimer) {
+      clearTimeout(state.composer.autoSaveTimer);
+      state.composer.autoSaveTimer = null;
+    }
+    if (immediate) {
+      flushComposerAutoSave(false);
+      return;
+    }
+    if (state.composer.isComposing) return;
+    setAutoSaveStatus('composerAutoSaveStatus', '自動儲存中…', 'saving');
+    state.composer.autoSaveTimer = setTimeout(() => {
+      state.composer.autoSaveTimer = null;
+      flushComposerAutoSave(false);
+    }, 450);
+  }
+
+  async function flushComposerAutoSave(commitPendingTag) {
+    if (state.composer.autoSaveTimer) {
+      clearTimeout(state.composer.autoSaveTimer);
+      state.composer.autoSaveTimer = null;
+    }
+    if (commitPendingTag) {
+      const pendingTagText = $('composerTagInput').value.trim();
+      if (pendingTagText) {
+        appendTagsToArray(state.composer.tags, pendingTagText);
+        $('composerTagInput').value = '';
+      }
+    }
+
+    if (state.composer.isSaving) {
+      state.composer.pendingSave = true;
+      return;
+    }
+
+    const title = $('composerTitleInput').value;
+    const isChecklist = state.composer.mode === 'checklist';
+    const body = isChecklist ? '' : $('composerBodyInput').value;
+    const checklist = isChecklist
+      ? state.composer.checklist.filter((item) => item && item.text.trim())
+      : [];
+    const hasContent = Boolean(
+      title.trim() ||
+      body.trim() ||
+      checklist.length > 0 ||
+      state.composer.images.length > 0
+    );
+
+    // 若使用者把剛自動建好的便箋全部清光，自動撤回空便箋不留垃圾
+    if (!hasContent) {
+      if (state.composer.draftNoteId) {
+        state.composer.isSaving = true;
+        try {
+          const oldId = state.composer.draftNoteId;
+          state.composer.draftNoteId = null;
+          state.composer.draftCreatedAt = null;
+          state.composer.draftSortOrder = null;
+          await deleteNoteWithImages(oldId);
+          await reloadNotesAndRender(true);
+        } finally {
+          state.composer.isSaving = false;
+        }
+      }
+      setAutoSaveStatus('composerAutoSaveStatus', '輸入或貼圖會自動儲存', '');
+      return;
+    }
+
+    state.composer.isSaving = true;
+    setAutoSaveStatus('composerAutoSaveStatus', '自動儲存中…', 'saving');
+
+    try {
+      const now = Date.now();
+      const existingNote = state.composer.draftNoteId
+        ? state.notes.find((n) => n.id === state.composer.draftNoteId)
+        : null;
+
+      if (!state.composer.draftNoteId) {
+        state.composer.draftNoteId = DOMAIN.generateId('note');
+        state.composer.draftCreatedAt = now;
+        state.composer.draftSortOrder = DOMAIN.getNextTopSortOrder(state.notes, state.composer.pinned);
+      } else if (existingNote && Boolean(existingNote.pinned) !== Boolean(state.composer.pinned)) {
+        state.composer.draftSortOrder = DOMAIN.getNextTopSortOrder(state.notes, state.composer.pinned);
+      }
+
+      const record = DOMAIN.createNoteRecord({
+        id: state.composer.draftNoteId,
+        title,
+        body,
+        mode: state.composer.mode,
+        checklist,
+        color: state.composer.color,
+        pinned: state.composer.pinned,
+        tags: state.composer.tags,
+        images: state.composer.images.map((item) => item.meta),
+        sortOrder: state.composer.draftSortOrder,
+        deletedAt: null,
+        createdAt: state.composer.draftCreatedAt || now,
+        updatedAt: now
+      }, now);
+
+      for (const img of state.composer.images) {
+        if (!img.savedInDb && img.dbRecord) {
+          await state.db.putImage(img.dbRecord);
+          img.savedInDb = true;
+        }
+      }
+
+      await state.db.saveNote(record);
+
+      if (state.composer.removedImageIds.length > 0) {
+        const usedElsewhere = collectReferencedImageIdsExcept(record.id);
+        const safeToDelete = state.composer.removedImageIds.filter((id) => !usedElsewhere.has(id));
+        state.composer.removedImageIds = [];
+        await state.db.deleteImages(safeToDelete);
+        for (const id of safeToDelete) cardThumbPool.revoke('card:' + id);
+      }
+
+      await reloadNotesAndRender(true);
+      setAutoSaveStatus('composerAutoSaveStatus', '已自動儲存', 'saved');
+    } catch {
+      setAutoSaveStatus('composerAutoSaveStatus', '自動儲存失敗，請重試', 'error');
+    } finally {
+      state.composer.isSaving = false;
+      if (state.composer.pendingSave) {
+        state.composer.pendingSave = false;
+        await flushComposerAutoSave(false);
+      }
+    }
+  }
+
+  async function finishComposerNote() {
+    await flushComposerAutoSave(true);
+    resetComposer(true);
+  }
+
+  /* ------------------------------------------------------------------------
+     篩選列與 Keep 卡片牆渲染
+     ------------------------------------------------------------------------ */
+  function renderFilterBar() {
+    document.querySelectorAll('[data-filter-mode]').forEach((btn) => {
+      const mode = btn.getAttribute('data-filter-mode');
+      btn.classList.toggle('is-active', state.filters.mode === mode);
+    });
+
+    const trashCount = state.notes.filter((n) => DOMAIN.isNoteTrashed(n)).length;
+    $('trashCountBadge').textContent = '(' + trashCount + ')';
+
+    const tagContainer = $('tagFilterList');
+    tagContainer.textContent = '';
+    const stats = DOMAIN.collectTagStats(state.notes);
+
+    // 若目前選中的標籤已被清空，自動解除
+    if (state.filters.tag && !stats.some((s) => s.name.toLowerCase() === state.filters.tag.toLowerCase())) {
+      state.filters.tag = '';
+    }
+
+    for (const item of stats) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      const active = state.filters.tag.toLowerCase() === item.name.toLowerCase();
+      btn.className = 'filter-chip' + (active ? ' is-active' : '');
+      btn.setAttribute('data-filter-tag', item.name);
+      btn.textContent = '#' + item.name + ' (' + item.count + ')';
+      tagContainer.appendChild(btn);
+    }
+
+    renderColorFilterList();
+  }
+
+  function buildNoteCardElement(note) {
+    const isTrashed = DOMAIN.isNoteTrashed(note);
+    const card = document.createElement('article');
+    card.className = 'note-card' + (isTrashed ? ' is-trashed' : '');
+    card.draggable = !isTrashed;
+    card.setAttribute('data-note-id', note.id);
+    card.setAttribute('data-note-pinned', String(Boolean(note.pinned)));
+    card.setAttribute('data-note-color', note.color);
+    card.setAttribute('data-testid', 'note-card');
+
+    // 縮圖網格（最多顯示 4 格，超過於第 4 格顯示 +N）
+    if (Array.isArray(note.images) && note.images.length > 0) {
+      const showCount = Math.min(4, note.images.length);
+      const thumbsWrap = document.createElement('div');
+      thumbsWrap.className = 'card-thumbs';
+      thumbsWrap.setAttribute('data-count', String(showCount));
+
+      for (let i = 0; i < showCount; i += 1) {
+        const imgMeta = note.images[i];
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'card-thumb-btn';
+        btn.setAttribute('data-action', 'preview-image');
+        btn.setAttribute('data-note-id', note.id);
+        btn.setAttribute('data-image-index', String(i));
+        btn.setAttribute('aria-label', '開啟大圖預覽：' + imgMeta.name);
+        btn.title = '點開大圖預覽';
+
+        const img = document.createElement('img');
+        img.className = 'card-thumb-img';
+        img.alt = imgMeta.name;
+        img.loading = 'lazy';
+        img.draggable = false;
+        img.setAttribute('data-thumb-img-id', imgMeta.id);
+        btn.appendChild(img);
+
+        if (i === 3 && note.images.length > 4) {
+          const more = document.createElement('span');
+          more.className = 'card-thumb-more';
+          more.textContent = '+' + (note.images.length - 4);
+          btn.appendChild(more);
+        }
+
+        thumbsWrap.appendChild(btn);
+      }
+
+      card.appendChild(thumbsWrap);
+    }
+
+    // 文字／待辦清單主體（點一般區域開啟編輯，點網址開新分頁、點核取方塊原地勾選）
+    const contentArea = document.createElement('div');
+    contentArea.className = 'card-content-area';
+    if (!isTrashed) {
+      contentArea.setAttribute('data-action', 'edit-note');
+      contentArea.setAttribute('data-note-id', note.id);
+    }
+
+    if (note.title) {
+      const titleEl = document.createElement('h3');
+      titleEl.className = 'card-title';
+      titleEl.textContent = note.title;
+      contentArea.appendChild(titleEl);
+    }
+
+    const activeChecklist = note.mode === 'checklist' && Array.isArray(note.checklist)
+      ? note.checklist.filter((item) => item && item.text && item.text.trim())
+      : [];
+
+    if (activeChecklist.length > 0) {
+      const listWrap = document.createElement('div');
+      listWrap.className = 'card-checklist';
+      const ordered = [
+        ...activeChecklist.filter((c) => !c.done),
+        ...activeChecklist.filter((c) => c.done)
+      ];
+      const maxVisible = 8;
+      ordered.slice(0, maxVisible).forEach((item) => {
+        const row = document.createElement('label');
+        row.className = 'card-check-row' + (item.done ? ' is-done' : '');
+
+        const cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.className = 'card-check-box';
+        cb.checked = Boolean(item.done);
+        cb.disabled = isTrashed;
+        cb.setAttribute('data-action', 'toggle-check');
+        cb.setAttribute('data-note-id', note.id);
+        cb.setAttribute('data-check-id', item.id);
+
+        const textSpan = document.createElement('span');
+        textSpan.className = 'card-check-text';
+        appendLinkedText(textSpan, item.text);
+
+        row.appendChild(cb);
+        row.appendChild(textSpan);
+        listWrap.appendChild(row);
+      });
+
+      if (ordered.length > maxVisible) {
+        const moreEl = document.createElement('div');
+        moreEl.className = 'card-check-more';
+        moreEl.textContent = '… 還有 ' + (ordered.length - maxVisible) + ' 個項目';
+        listWrap.appendChild(moreEl);
+      }
+      contentArea.appendChild(listWrap);
+    } else if (note.body) {
+      const bodyEl = document.createElement('p');
+      bodyEl.className = 'card-body';
+      appendLinkedText(bodyEl, note.body);
+      contentArea.appendChild(bodyEl);
+    }
+
+    if (!note.title && !note.body && activeChecklist.length === 0 && note.images.length > 0) {
+      const imgOnly = document.createElement('p');
+      imgOnly.className = 'card-body';
+      imgOnly.textContent = '圖片便箋（' + note.images.length + ' 張）';
+      contentArea.appendChild(imgOnly);
+    }
+
+    card.appendChild(contentArea);
+
+    // 標籤膠囊
+    if (Array.isArray(note.tags) && note.tags.length > 0) {
+      const tagsWrap = document.createElement('div');
+      tagsWrap.className = 'card-tags';
+      for (const tag of note.tags) {
+        const tagBtn = document.createElement('button');
+        tagBtn.type = 'button';
+        tagBtn.className = 'card-tag-badge';
+        tagBtn.setAttribute('data-action', 'filter-tag');
+        tagBtn.setAttribute('data-tag', tag);
+        tagBtn.textContent = '#' + tag;
+        tagsWrap.appendChild(tagBtn);
+      }
+      card.appendChild(tagsWrap);
+    }
+
+    // 底部常駐操作列
+    const footer = document.createElement('div');
+    footer.className = 'card-footer';
+
+    const timeEl = document.createElement('span');
+    timeEl.className = 'card-time';
+    timeEl.textContent = isTrashed
+      ? '刪除於 ' + DOMAIN.formatTimestamp(note.deletedAt)
+      : DOMAIN.formatTimestamp(note.updatedAt);
+
+    const actions = document.createElement('div');
+    actions.className = 'card-actions';
+
+    if (isTrashed) {
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'card-act-btn';
+      restoreBtn.setAttribute('data-action', 'restore-note');
+      restoreBtn.setAttribute('data-note-id', note.id);
+      restoreBtn.setAttribute('data-testid', 'card-restore-btn');
+      restoreBtn.textContent = '↩ 復原';
+
+      const isConfirmPerm = state.permDeleteConfirmId === note.id;
+      const permDelBtn = document.createElement('button');
+      permDelBtn.type = 'button';
+      permDelBtn.className = 'card-act-btn card-act-delete' + (isConfirmPerm ? ' is-confirming' : '');
+      permDelBtn.setAttribute('data-action', 'perm-delete-note');
+      permDelBtn.setAttribute('data-note-id', note.id);
+      permDelBtn.setAttribute('data-testid', 'card-perm-delete-btn');
+      permDelBtn.textContent = isConfirmPerm ? '確定永久刪除？' : '永久刪除';
+
+      actions.appendChild(restoreBtn);
+      actions.appendChild(permDelBtn);
+    } else {
+      const pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'card-act-btn' + (note.pinned ? ' is-pinned' : '');
+      pinBtn.setAttribute('data-action', 'toggle-pin');
+      pinBtn.setAttribute('data-note-id', note.id);
+      pinBtn.setAttribute('aria-pressed', String(Boolean(note.pinned)));
+      pinBtn.textContent = note.pinned ? '📌 已釘選' : '📌 釘選';
+
+      const tgBtn = document.createElement('button');
+      tgBtn.type = 'button';
+      tgBtn.className = 'card-act-btn';
+      tgBtn.setAttribute('data-action', 'send-telegram');
+      tgBtn.setAttribute('data-note-id', note.id);
+      tgBtn.setAttribute('data-testid', 'card-telegram-btn');
+      tgBtn.title = '將這則便箋的文字與圖片直接傳送到 Telegram';
+      tgBtn.textContent = '✈ 傳送';
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'card-act-btn';
+      editBtn.setAttribute('data-action', 'edit-note');
+      editBtn.setAttribute('data-note-id', note.id);
+      editBtn.textContent = '編輯';
+
+      const deleteBtn = document.createElement('button');
+      deleteBtn.type = 'button';
+      deleteBtn.className = 'card-act-btn card-act-delete';
+      deleteBtn.setAttribute('data-action', 'delete-note');
+      deleteBtn.setAttribute('data-note-id', note.id);
+      deleteBtn.setAttribute('data-testid', 'card-delete-btn');
+      deleteBtn.textContent = '刪除';
+
+      actions.appendChild(pinBtn);
+      actions.appendChild(tgBtn);
+      actions.appendChild(editBtn);
+      actions.appendChild(deleteBtn);
+    }
+
+    footer.appendChild(timeEl);
+    footer.appendChild(actions);
+    card.appendChild(footer);
+
+    return card;
+  }
+
+  async function hydrateVisibleCardThumbs(visibleNotes, seq) {
+    const neededKeys = new Set();
+    for (const note of visibleNotes) {
+      const showCount = Math.min(4, (note.images || []).length);
+      for (let i = 0; i < showCount; i += 1) {
+        neededKeys.add('card:' + note.images[i].id);
+      }
+    }
+
+    // 釋放畫面不再顯示的縮圖 Object URL 防記憶體累積
+    for (const key of Array.from(cardThumbPool.urls.keys())) {
+      if (!neededKeys.has(key)) {
+        cardThumbPool.revoke(key);
+      }
+    }
+
+    const imgEls = document.querySelectorAll('img[data-thumb-img-id]');
+    for (const imgEl of imgEls) {
+      if (seq !== cardRenderSeq) return;
+      const imgId = imgEl.getAttribute('data-thumb-img-id');
+      const poolKey = 'card:' + imgId;
+      if (cardThumbPool.urls.has(poolKey)) {
+        imgEl.src = cardThumbPool.urls.get(poolKey);
+        continue;
+      }
+      const rec = await state.db.getImage(imgId);
+      if (seq !== cardRenderSeq) return;
+      const blob = rec && (rec.thumbBlob || rec.blob);
+      if (blob) {
+        imgEl.src = cardThumbPool.getOrCreate(poolKey, blob);
+      }
+    }
+  }
+
+  function hasActiveFilter() {
+    return Boolean(
+      state.filters.query.trim() ||
+      state.filters.mode !== 'all' ||
+      state.filters.tag ||
+      state.filters.color
+    );
+  }
+
+  function renderNotesBoard() {
+    const seq = ++cardRenderSeq;
+    renderFilterBar();
+
+    const isTrashView = state.filters.mode === 'trash';
+    const activeTotal = state.notes.filter((n) => !DOMAIN.isNoteTrashed(n)).length;
+    const trashedTotal = state.notes.length - activeTotal;
+
+    const filtered = DOMAIN.filterAndSortNotes(state.notes, {
+      query: state.filters.query,
+      tag: state.filters.tag,
+      color: state.filters.color,
+      onlyPinned: state.filters.mode === 'pinned',
+      onlyWithImages: state.filters.mode === 'images',
+      onlyTrashed: isTrashView
+    });
+
+    const trashBanner = $('trashBanner');
+    trashBanner.classList.toggle('hidden', !isTrashView || trashedTotal === 0);
+
+    const summary = $('noteCountSummary');
+    if (isTrashView) {
+      summary.textContent = '垃圾桶共 ' + filtered.length + ' 則';
+    } else if (hasActiveFilter()) {
+      summary.textContent = '符合 ' + filtered.length + ' / 共 ' + activeTotal + ' 則';
+    } else {
+      summary.textContent = '共 ' + activeTotal + ' 則便箋';
+    }
+
+    const pinned = isTrashView ? [] : filtered.filter((n) => n.pinned);
+    const others = isTrashView ? filtered : filtered.filter((n) => !n.pinned);
+
+    const pinnedSection = $('pinnedSection');
+    const otherSection = $('otherSection');
+    const pinnedGrid = $('pinnedGrid');
+    const otherGrid = $('otherGrid');
+    const otherHeading = $('otherHeading');
+    const emptyState = $('emptyState');
+
+    pinnedGrid.textContent = '';
+    otherGrid.textContent = '';
+
+    if (filtered.length === 0) {
+      pinnedSection.classList.add('hidden');
+      otherSection.classList.add('hidden');
+      emptyState.classList.remove('hidden');
+      if (isTrashView) {
+        $('emptyStateTitle').textContent = '垃圾桶目前是空的';
+        $('emptyStateDesc').textContent = '刪除的便箋會先暫放在這裡，隨時可以復原。';
+        $('clearFiltersBtn').classList.add('hidden');
+      } else if (activeTotal === 0) {
+        $('emptyStateTitle').textContent = '還沒有任何便箋';
+        $('emptyStateDesc').textContent =
+          '在底部常駐欄輸入文字，或直接按 Ctrl+V 貼上截圖、把外部圖片拖進視窗，就會自動保存在本機瀏覽器資料庫。';
+        $('clearFiltersBtn').classList.add('hidden');
+      } else {
+        $('emptyStateTitle').textContent = '找不到符合條件的便箋';
+        $('emptyStateDesc').textContent = '試試看調整搜尋關鍵字、標籤或紙色篩選條件。';
+        $('clearFiltersBtn').classList.remove('hidden');
+      }
+      hydrateVisibleCardThumbs([], seq);
+      return;
+    }
+
+    emptyState.classList.add('hidden');
+
+    if (pinned.length > 0) {
+      pinnedSection.classList.remove('hidden');
+      const frag = document.createDocumentFragment();
+      for (const note of pinned) frag.appendChild(buildNoteCardElement(note));
+      pinnedGrid.appendChild(frag);
+    } else {
+      pinnedSection.classList.add('hidden');
+    }
+
+    if (others.length > 0) {
+      otherSection.classList.remove('hidden');
+      otherHeading.textContent = isTrashView ? '🗑 垃圾桶' : '其他便箋（拖曳便箋可調整順序）';
+      otherHeading.classList.toggle('hidden', !isTrashView && pinned.length === 0);
+      const frag = document.createDocumentFragment();
+      for (const note of others) frag.appendChild(buildNoteCardElement(note));
+      otherGrid.appendChild(frag);
+    } else {
+      otherSection.classList.add('hidden');
+    }
+
+    hydrateVisibleCardThumbs(filtered, seq);
+  }
+
+  /* ------------------------------------------------------------------------
+     編輯彈窗（Editor Modal）
+     ------------------------------------------------------------------------ */
+  function isEditorOpen() {
+    return !$('editorModal').classList.contains('hidden');
+  }
+
+  async function openEditor(noteId) {
+    const note = state.notes.find((n) => n.id === noteId);
+    if (!note || DOMAIN.isNoteTrashed(note)) return;
+
+    // 若正在編輯的正是底部草稿便箋，先把底部草稿定案收合避免雙邊寫同一筆
+    if (state.composer.draftNoteId === noteId) {
+      await finishComposerNote();
+    }
+
+    draftThumbPool.revokeByPrefix('editor:');
+    state.editor.noteId = note.id;
+    state.editor.mode = note.mode === 'checklist' ? 'checklist' : 'text';
+    state.editor.checklist = state.editor.mode === 'checklist'
+      ? (note.checklist && note.checklist.length > 0
+        ? note.checklist.map((c) => Object.assign({}, c))
+        : [{ id: DOMAIN.generateId('chk'), text: '', done: false }])
+      : [];
+    state.editor.color = note.color;
+    state.editor.pinned = Boolean(note.pinned);
+    state.editor.tags = note.tags.slice();
+    state.editor.removedImageIds = [];
+    state.editor.pendingSave = false;
+    state.editor.images = [];
+
+    for (const meta of note.images || []) {
+      const rec = await state.db.getImage(meta.id);
+      const blob = rec && (rec.thumbBlob || rec.blob);
+      const previewUrl = blob ? draftThumbPool.getOrCreate('editor:' + meta.id, blob) : '';
+      state.editor.images.push({
+        meta: Object.assign({}, meta),
+        dbRecord: rec || null,
+        previewUrl,
+        savedInDb: true
+      });
+    }
+
+    $('editorTitleInput').value = note.title || '';
+    $('editorBodyInput').value = note.body || '';
+    $('editorTagInput').value = '';
+    $('editorTimestamp').textContent =
+      '建立於 ' + DOMAIN.formatTimestamp(note.createdAt) +
+      ' · 最後更新 ' + DOMAIN.formatTimestamp(note.updatedAt);
+
+    setAutoSaveStatus('editorAutoSaveStatus', '變更自動儲存', '');
+    renderEditorDraftUI();
+
+    $('editorModal').classList.remove('hidden');
+    document.body.classList.add('modal-open');
+    if (state.editor.mode === 'text') {
+      $('editorBodyInput').focus();
+    }
+  }
+
+  function renderEditorDraftUI(focusCheckIndex) {
+    $('editorDialog').setAttribute('data-note-color', state.editor.color);
+    $('editorPinBtn').setAttribute('aria-pressed', String(state.editor.pinned));
+
+    const isChecklist = state.editor.mode === 'checklist';
+    $('editorChecklistToggleBtn').setAttribute('aria-pressed', String(isChecklist));
+    $('editorBodyInput').classList.toggle('hidden', isChecklist);
+    $('editorChecklistWrap').classList.toggle('hidden', !isChecklist);
+    if (isChecklist) {
+      renderChecklistEditor(
+        state.editor.checklist,
+        $('editorChecklistList'),
+        state.editor,
+        scheduleEditorAutoSave,
+        focusCheckIndex
+      );
+    }
+
+    renderColorPicker($('editorColorPicker'), state.editor.color, (colorId) => {
+      state.editor.color = colorId;
+      renderEditorDraftUI();
+      scheduleEditorAutoSave(true);
+    });
+
+    renderDraftTags(
+      state.editor.tags,
+      $('editorTagsList'),
+      $('editorTagSuggestions'),
+      (tagToRemove) => {
+        state.editor.tags = state.editor.tags.filter((t) => t !== tagToRemove);
+        renderEditorDraftUI();
+        scheduleEditorAutoSave(true);
+      },
+      (tagToAdd) => {
+        appendTagsToArray(state.editor.tags, tagToAdd);
+        renderEditorDraftUI();
+        scheduleEditorAutoSave(true);
+      }
+    );
+
+    renderDraftImages(
+      state.editor.images,
+      $('editorImages'),
+      (idx) => {
+        const metas = state.editor.images.map((item) => item.meta);
+        const map = new Map(state.editor.images.map((item) => [item.meta.id, item.dbRecord]));
+        lightbox.open(metas, idx, async (meta) => {
+          return map.get(meta.id) || (await state.db.getImage(meta.id));
+        });
+      },
+      (idx) => {
+        const removed = state.editor.images.splice(idx, 1)[0];
+        if (removed) {
+          draftThumbPool.revoke('editor:' + removed.meta.id);
+          if (removed.savedInDb) {
+            state.editor.removedImageIds.push(removed.meta.id);
+          }
+        }
+        renderEditorDraftUI();
+        scheduleEditorAutoSave(true);
+      }
+    );
+  }
+
+  function closeEditor() {
+    if (!isEditorOpen()) return;
+    if (state.editor.autoSaveTimer) {
+      clearTimeout(state.editor.autoSaveTimer);
+      state.editor.autoSaveTimer = null;
+    }
+    $('editorModal').classList.add('hidden');
+    draftThumbPool.revokeByPrefix('editor:');
+    state.editor.noteId = null;
+    state.editor.mode = 'text';
+    state.editor.checklist = [];
+    state.editor.images = [];
+    state.editor.removedImageIds = [];
+    state.editor.pendingSave = false;
+    if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
+      document.body.classList.remove('modal-open');
+    }
+  }
+
+  async function closeEditorWithFlush() {
+    if (!isEditorOpen()) return;
+    await flushEditorAutoSave(true);
+    closeEditor();
+  }
+
+  function collectReferencedImageIdsExcept(excludeNoteId) {
+    const used = new Set();
+    for (const note of state.notes) {
+      if (note.id === excludeNoteId) continue;
+      for (const img of note.images || []) used.add(img.id);
+    }
+    return used;
+  }
+
+  function scheduleEditorAutoSave(immediate) {
+    if (!isEditorOpen()) return;
+    if (state.editor.autoSaveTimer) {
+      clearTimeout(state.editor.autoSaveTimer);
+      state.editor.autoSaveTimer = null;
+    }
+    if (immediate) {
+      flushEditorAutoSave(false);
+      return;
+    }
+    if (state.editor.isComposing) return;
+    setAutoSaveStatus('editorAutoSaveStatus', '自動儲存中…', 'saving');
+    state.editor.autoSaveTimer = setTimeout(() => {
+      state.editor.autoSaveTimer = null;
+      flushEditorAutoSave(false);
+    }, 450);
+  }
+
+  async function flushEditorAutoSave(commitPendingTag) {
+    if (state.editor.autoSaveTimer) {
+      clearTimeout(state.editor.autoSaveTimer);
+      state.editor.autoSaveTimer = null;
+    }
+    const noteId = state.editor.noteId;
+    if (!noteId) return;
+
+    if (commitPendingTag) {
+      const pendingTagText = $('editorTagInput').value.trim();
+      if (pendingTagText) {
+        appendTagsToArray(state.editor.tags, pendingTagText);
+        $('editorTagInput').value = '';
+      }
+    }
+
+    if (state.editor.isSaving) {
+      state.editor.pendingSave = true;
+      return;
+    }
+
+    const original = state.notes.find((n) => n.id === noteId);
+    if (!original) return;
+
+    const now = Date.now();
+    const pinChanged = Boolean(original.pinned) !== Boolean(state.editor.pinned);
+    const nextSortOrder = pinChanged
+      ? DOMAIN.getNextTopSortOrder(state.notes, state.editor.pinned)
+      : original.sortOrder;
+
+    const isChecklist = state.editor.mode === 'checklist';
+    const editorBody = isChecklist ? '' : $('editorBodyInput').value;
+    const editorChecklist = isChecklist
+      ? state.editor.checklist.filter((item) => item && item.text.trim())
+      : [];
+
+    const updated = DOMAIN.createNoteRecord({
+      id: original.id,
+      title: $('editorTitleInput').value,
+      body: editorBody,
+      mode: state.editor.mode,
+      checklist: editorChecklist,
+      color: state.editor.color,
+      pinned: state.editor.pinned,
+      tags: state.editor.tags,
+      images: state.editor.images.map((item) => item.meta),
+      sortOrder: nextSortOrder,
+      deletedAt: null,
+      createdAt: original.createdAt,
+      updatedAt: now
+    }, now);
+
+    if (DOMAIN.isNoteEmpty(updated)) {
+      setAutoSaveStatus('editorAutoSaveStatus', '不可空白，若不要請點刪除', 'error');
+      return;
+    }
+
+    state.editor.isSaving = true;
+    setAutoSaveStatus('editorAutoSaveStatus', '自動儲存中…', 'saving');
+
+    try {
+      for (const item of state.editor.images) {
+        if (!item.savedInDb && item.dbRecord) {
+          await state.db.putImage(item.dbRecord);
+          item.savedInDb = true;
+        }
+      }
+
+      await state.db.saveNote(updated);
+
+      if (state.editor.removedImageIds.length > 0) {
+        const usedElsewhere = collectReferencedImageIdsExcept(original.id);
+        const safeToDelete = state.editor.removedImageIds.filter((id) => !usedElsewhere.has(id));
+        state.editor.removedImageIds = [];
+        await state.db.deleteImages(safeToDelete);
+        for (const id of safeToDelete) cardThumbPool.revoke('card:' + id);
+      }
+
+      await reloadNotesAndRender(true);
+      if (state.editor.noteId === original.id) {
+        $('editorTimestamp').textContent =
+          '建立於 ' + DOMAIN.formatTimestamp(updated.createdAt) +
+          ' · 最後更新 ' + DOMAIN.formatTimestamp(updated.updatedAt);
+        setAutoSaveStatus('editorAutoSaveStatus', '已自動儲存', 'saved');
+      }
+    } catch {
+      setAutoSaveStatus('editorAutoSaveStatus', '自動儲存失敗，請重試', 'error');
+    } finally {
+      state.editor.isSaving = false;
+      if (state.editor.pendingSave) {
+        state.editor.pendingSave = false;
+        await flushEditorAutoSave(false);
+      }
+    }
+  }
+
+  async function handleEditorDeleteClick() {
+    const noteId = state.editor.noteId;
+    if (!noteId) return;
+    closeEditor();
+    await moveNoteToTrash(noteId);
+  }
+
+  function clearPermDeleteConfirm() {
+    if (state.permDeleteConfirmTimer) {
+      clearTimeout(state.permDeleteConfirmTimer);
+      state.permDeleteConfirmTimer = null;
+    }
+    state.permDeleteConfirmId = null;
+  }
+
+  function resetEmptyTrashBtn() {
+    if (state.emptyTrashConfirmTimer) {
+      clearTimeout(state.emptyTrashConfirmTimer);
+      state.emptyTrashConfirmTimer = null;
+    }
+    const btn = $('emptyTrashBtn');
+    if (btn) {
+      btn.setAttribute('data-confirm-step', '0');
+      btn.textContent = '清空垃圾桶';
+    }
+  }
+
+  async function moveNoteToTrash(noteId) {
+    if (state.composer.draftNoteId === noteId) {
+      resetComposer(false);
+    }
+    const target = state.notes.find((n) => n.id === noteId);
+    if (!target || DOMAIN.isNoteTrashed(target)) return;
+
+    const trashed = Object.assign({}, target, {
+      deletedAt: Date.now(),
+      pinned: false
+    });
+    await state.db.saveNote(trashed);
+    await reloadNotesAndRender();
+
+    showToast('已移至垃圾桶', '', {
+      actionLabel: '復原',
+      durationMs: 5000,
+      onAction: () => restoreNoteFromTrash(noteId)
+    });
+  }
+
+  async function restoreNoteFromTrash(noteId) {
+    const target = state.notes.find((n) => n.id === noteId);
+    if (!target || !DOMAIN.isNoteTrashed(target)) return;
+
+    const restored = Object.assign({}, target, {
+      deletedAt: null,
+      sortOrder: DOMAIN.getNextTopSortOrder(state.notes, false),
+      updatedAt: Date.now()
+    });
+    await state.db.saveNote(restored);
+    await reloadNotesAndRender();
+    showToast('已復原便箋', 'success');
+  }
+
+  async function deleteNoteWithImages(noteId) {
+    if (state.composer.draftNoteId === noteId) {
+      resetComposer(false);
+    }
+    const target = state.notes.find((n) => n.id === noteId);
+    if (!target) return;
+    const usedElsewhere = collectReferencedImageIdsExcept(noteId);
+    const imageIdsToDelete = (target.images || [])
+      .map((img) => img.id)
+      .filter((id) => !usedElsewhere.has(id));
+    await state.db.deleteNote(noteId);
+    await state.db.deleteImages(imageIdsToDelete);
+    for (const id of imageIdsToDelete) cardThumbPool.revoke('card:' + id);
+  }
+
+  async function handlePermDeleteClick(noteId) {
+    if (state.permDeleteConfirmId !== noteId) {
+      clearPermDeleteConfirm();
+      state.permDeleteConfirmId = noteId;
+      renderNotesBoard();
+      state.permDeleteConfirmTimer = setTimeout(() => {
+        if (state.permDeleteConfirmId === noteId) {
+          clearPermDeleteConfirm();
+          renderNotesBoard();
+        }
+      }, 3500);
+      return;
+    }
+    clearPermDeleteConfirm();
+    await deleteNoteWithImages(noteId);
+    await reloadNotesAndRender();
+    showToast('已永久刪除便箋', 'success');
+  }
+
+  async function handleEmptyTrashClick() {
+    const btn = $('emptyTrashBtn');
+    const step = Number(btn.getAttribute('data-confirm-step') || '0');
+    if (step === 0) {
+      resetEmptyTrashBtn();
+      btn.setAttribute('data-confirm-step', '1');
+      btn.textContent = '確定永久清空？';
+      state.emptyTrashConfirmTimer = setTimeout(resetEmptyTrashBtn, 3500);
+      return;
+    }
+    resetEmptyTrashBtn();
+    const trashedNotes = state.notes.filter((n) => DOMAIN.isNoteTrashed(n));
+    for (const note of trashedNotes) {
+      await deleteNoteWithImages(note.id);
+    }
+    await reloadNotesAndRender();
+    showToast('已清空垃圾桶（永久刪除 ' + trashedNotes.length + ' 則）', 'success');
+  }
+
+  async function toggleCheckItemOnCard(noteId, checkId, checked) {
+    const note = state.notes.find((n) => n.id === noteId);
+    if (!note || !Array.isArray(note.checklist)) return;
+    const nextChecklist = note.checklist.map((item) =>
+      item.id === checkId ? Object.assign({}, item, { done: Boolean(checked) }) : item
+    );
+    const updated = Object.assign({}, note, {
+      checklist: nextChecklist,
+      updatedAt: Date.now()
+    });
+    await state.db.saveNote(updated);
+    await reloadNotesAndRender();
+  }
+
+  /* ------------------------------------------------------------------------
+     Telegram 設定彈窗與單張便箋圖文轉傳
+     ------------------------------------------------------------------------ */
+  function openTelegramModal(pendingNoteId) {
+    state.pendingTelegramNoteId = pendingNoteId || null;
+    const s = TELEGRAM.getSettings();
+    $('tgBotTokenInput').value = s.botToken || '';
+    $('tgChatIdInput').value = s.chatId || '';
+    $('tgRememberInput').checked = Boolean(s.remember);
+    const msg = $('tgStatusMsg');
+    msg.textContent = pendingNoteId ? '填妥 Bot Token 與 Chat ID 並儲存，即可立刻傳送該則便箋。' : '';
+    msg.className = 'tg-status-msg';
+    $('telegramModal').classList.remove('hidden');
+    document.body.classList.add('modal-open');
+    $('tgBotTokenInput').focus();
+  }
+
+  function closeTelegramModal() {
+    $('telegramModal').classList.add('hidden');
+    state.pendingTelegramNoteId = null;
+    if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
+      document.body.classList.remove('modal-open');
+    }
+  }
+
+  async function handleTelegramTest() {
+    const msg = $('tgStatusMsg');
+    const token = $('tgBotTokenInput').value.trim();
+    msg.textContent = '連線測試中…';
+    msg.className = 'tg-status-msg';
+    try {
+      const info = await TELEGRAM.testConnection({ botToken: token });
+      msg.textContent = '連線成功：' + info.username + (info.firstName ? '（' + info.firstName + '）' : '');
+      msg.className = 'tg-status-msg is-ok';
+    } catch (err) {
+      msg.textContent = err && err.message ? err.message : '連線失敗';
+      msg.className = 'tg-status-msg is-error';
+    }
+  }
+
+  async function handleTelegramSave() {
+    const botToken = $('tgBotTokenInput').value.trim();
+    const chatId = $('tgChatIdInput').value.trim();
+    const remember = $('tgRememberInput').checked;
+    const msg = $('tgStatusMsg');
+
+    if (!botToken || !chatId) {
+      msg.textContent = '請同時輸入 Bot Token 與目標 Chat ID。';
+      msg.className = 'tg-status-msg is-error';
+      return;
+    }
+
+    TELEGRAM.saveSettings({ botToken, chatId, remember });
+    const pendingId = state.pendingTelegramNoteId;
+    closeTelegramModal();
+    showToast(remember ? '已儲存 Telegram 設定（本機記憶）' : '已套用 Telegram 設定（僅本次分頁有效）', 'success');
+
+    if (pendingId) {
+      await handleSendNoteToTelegram(pendingId);
+    }
+  }
+
+  function handleTelegramClear() {
+    TELEGRAM.clearSettings();
+    $('tgBotTokenInput').value = '';
+    $('tgChatIdInput').value = '';
+    $('tgRememberInput').checked = false;
+    const msg = $('tgStatusMsg');
+    msg.textContent = '已清除本機儲存的 Telegram 憑證。';
+    msg.className = 'tg-status-msg is-ok';
+  }
+
+  async function handleSendNoteToTelegram(noteId, triggerBtn) {
+    if (!TELEGRAM.isConfigured()) {
+      openTelegramModal(noteId);
+      return;
+    }
+
+    const note = state.notes.find((n) => n.id === noteId);
+    if (!note) return;
+
+    const origText = triggerBtn ? triggerBtn.textContent : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = '傳送中…';
+    }
+
+    try {
+      const res = await TELEGRAM.sendNoteToTelegram(
+        note,
+        (meta) => state.db.getImage(meta.id)
+      );
+      const parts = [];
+      if (res.sentText) parts.push('文字');
+      if (res.sentImages > 0) parts.push(res.sentImages + ' 張圖片');
+      showToast('已傳送到 Telegram（' + parts.join('＋') + '）', 'success');
+    } catch (err) {
+      showToast(err && err.message ? err.message : '傳送到 Telegram 失敗', 'error');
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.textContent = origText;
+      }
+    }
+  }
+
+  async function togglePinOnCard(noteId) {
+    const note = state.notes.find((n) => n.id === noteId);
+    if (!note) return;
+    const nextPinned = !note.pinned;
+    const updated = Object.assign({}, note, {
+      pinned: nextPinned,
+      sortOrder: DOMAIN.getNextTopSortOrder(state.notes, nextPinned),
+      updatedAt: Date.now()
+    });
+    await state.db.saveNote(updated);
+    await reloadNotesAndRender();
+    showToast(updated.pinned ? '已釘選置頂' : '已取消釘選', 'success');
+  }
+
+  function openLightboxForNote(noteId, imageIndex) {
+    const note = state.notes.find((n) => n.id === noteId);
+    if (!note || !Array.isArray(note.images) || note.images.length === 0) return;
+    lightbox.open(note.images, imageIndex, async (meta) => state.db.getImage(meta.id));
+  }
+
+  /* ------------------------------------------------------------------------
+     ZIP 匯出備份與驗證預覽合併還原
+     ------------------------------------------------------------------------ */
+  function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1500);
+  }
+
+  async function handleExportBackup() {
+    const btn = $('exportBackupBtn');
+    btn.disabled = true;
+    try {
+      const res = await BACKUP.exportBackupZip(state.db);
+      triggerBlobDownload(res.blob, res.filename);
+      await state.db.markBackedUp(res.exportedAt);
+      state.backupMeta = await state.db.getBackupMeta();
+      renderStorageStatus();
+      showToast(
+        '已匯出備份（' + res.noteCount + ' 則便箋、' + res.imageCount + ' 張圖片）',
+        'success'
+      );
+    } catch (err) {
+      showToast(err && err.message ? err.message : '匯出備份失敗', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function handleImportFileSelected(file) {
+    if (!file) return;
+    try {
+      const inspection = await BACKUP.inspectBackupZip(file, state.notes);
+      state.pendingImport = inspection;
+
+      const exportedText = inspection.exportedAt
+        ? '備份時間：' + DOMAIN.formatTimestamp(inspection.exportedAt)
+        : '備份時間：未標記';
+      $('importFileInfo').textContent = '檔案：' + inspection.filename + '（' + exportedText + '）';
+      $('importAddCount').textContent = String(inspection.plan.summary.addCount);
+      $('importUpdateCount').textContent = String(inspection.plan.summary.updateCount);
+      $('importSkipCount').textContent = String(inspection.plan.summary.skipCount);
+      $('importImageCount').textContent = String(inspection.foundImageCount);
+
+      const warnings = [];
+      if (inspection.skippedInvalid > 0) {
+        warnings.push('已自動略過 ' + inspection.skippedInvalid + ' 筆空白或異常格式便箋。');
+      }
+      if (inspection.missingImageCount > 0) {
+        warnings.push('備份包內缺少 ' + inspection.missingImageCount + ' 張對應圖片原檔，文字仍會正常匯入。');
+      }
+      const warnBox = $('importWarningBox');
+      if (warnings.length > 0) {
+        warnBox.textContent = warnings.join(' ');
+        warnBox.classList.remove('hidden');
+      } else {
+        warnBox.classList.add('hidden');
+      }
+
+      const nothingToImport =
+        inspection.plan.summary.addCount === 0 && inspection.plan.summary.updateCount === 0;
+      $('importConfirmBtn').disabled = nothingToImport;
+      $('importConfirmBtn').textContent = nothingToImport ? '無需更新（本機已是最新）' : '確認合併匯入';
+
+      $('importModal').classList.remove('hidden');
+      document.body.classList.add('modal-open');
+    } catch (err) {
+      showToast(err && err.message ? err.message : '無法讀取備份檔', 'error');
+    }
+  }
+
+  function closeImportModal() {
+    $('importModal').classList.add('hidden');
+    state.pendingImport = null;
+    if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
+      document.body.classList.remove('modal-open');
+    }
+  }
+
+  async function confirmImportBackup() {
+    if (!state.pendingImport) return;
+    const btn = $('importConfirmBtn');
+    btn.disabled = true;
+    btn.textContent = '匯入中…';
+    try {
+      const result = await BACKUP.applyBackupPlan(state.pendingImport, state.db, IMAGES);
+      closeImportModal();
+      await reloadNotesAndRender();
+      showToast(
+        '匯入完成：新增 ' + result.addedCount + ' 則、更新 ' + result.updatedCount +
+        ' 則、還原 ' + result.importedImages + ' 張圖片',
+        'success'
+      );
+    } catch (err) {
+      showToast(err && err.message ? err.message : '匯入失敗', 'error');
+      btn.disabled = false;
+      btn.textContent = '確認合併匯入';
+    }
+  }
+
+  /* ------------------------------------------------------------------------
+     資料重新載入與事件綁定
+     ------------------------------------------------------------------------ */
+  async function reloadNotesAndRender(skipDraftReRender) {
+    state.notes = await state.db.getAllNotes();
+    state.backupMeta = await state.db.getBackupMeta();
+    renderStorageStatus();
+    renderNotesBoard();
+    if (!skipDraftReRender && state.composer.expanded) {
+      renderComposerDraftUI();
+    }
+  }
+
+  function bindEvents() {
+    // 搜尋框
+    const searchInput = $('searchInput');
+    const searchClearBtn = $('searchClearBtn');
+    searchInput.addEventListener('input', () => {
+      state.filters.query = searchInput.value;
+      searchClearBtn.classList.toggle('hidden', !searchInput.value);
+      renderNotesBoard();
+    });
+    searchClearBtn.addEventListener('click', () => {
+      searchInput.value = '';
+      state.filters.query = '';
+      searchClearBtn.classList.add('hidden');
+      renderNotesBoard();
+      searchInput.focus();
+    });
+
+    // Telegram 設定與垃圾桶清空
+    $('telegramSettingsBtn').addEventListener('click', () => openTelegramModal(null));
+    $('tgCloseBtn').addEventListener('click', closeTelegramModal);
+    $('tgCancelBtn').addEventListener('click', closeTelegramModal);
+    $('tgTestBtn').addEventListener('click', handleTelegramTest);
+    $('tgSaveBtn').addEventListener('click', handleTelegramSave);
+    $('tgClearBtn').addEventListener('click', handleTelegramClear);
+    let tgBackdropDown = false;
+    $('telegramModal').addEventListener('pointerdown', (event) => {
+      tgBackdropDown = event.target === $('telegramModal');
+    });
+    $('telegramModal').addEventListener('click', (event) => {
+      const shouldClose = tgBackdropDown && event.target === $('telegramModal');
+      tgBackdropDown = false;
+      if (shouldClose) closeTelegramModal();
+    });
+    $('emptyTrashBtn').addEventListener('click', handleEmptyTrashClick);
+
+    // 備份與還原按鈕
+    $('exportBackupBtn').addEventListener('click', handleExportBackup);
+    $('importBackupBtn').addEventListener('click', () => {
+      $('importBackupInput').value = '';
+      $('importBackupInput').click();
+    });
+    $('importBackupInput').addEventListener('change', (event) => {
+      const file = event.target.files && event.target.files[0];
+      handleImportFileSelected(file);
+    });
+    $('importCloseBtn').addEventListener('click', closeImportModal);
+    $('importCancelBtn').addEventListener('click', closeImportModal);
+    $('importPreBackupBtn').addEventListener('click', handleExportBackup);
+    $('importConfirmBtn').addEventListener('click', confirmImportBackup);
+
+    // 快速新增便箋（底部常駐 Composer，支援自動儲存與 IME 組字保護）
+    const composerTitleEl = $('composerTitleInput');
+    const composerBodyEl = $('composerBodyInput');
+    const onComposerTextInput = () => {
+      if (!state.composer.expanded) setComposerExpanded(true);
+      scheduleComposerAutoSave(false);
+    };
+    composerBodyEl.addEventListener('focus', () => {
+      if (!state.composer.expanded) setComposerExpanded(true);
+    });
+    composerTitleEl.addEventListener('focus', () => {
+      if (!state.composer.expanded) setComposerExpanded(true);
+    });
+    composerTitleEl.addEventListener('compositionstart', () => { state.composer.isComposing = true; });
+    composerTitleEl.addEventListener('compositionend', () => { state.composer.isComposing = false; scheduleComposerAutoSave(false); });
+    composerBodyEl.addEventListener('compositionstart', () => { state.composer.isComposing = true; });
+    composerBodyEl.addEventListener('compositionend', () => { state.composer.isComposing = false; scheduleComposerAutoSave(false); });
+    composerTitleEl.addEventListener('input', onComposerTextInput);
+    composerBodyEl.addEventListener('input', onComposerTextInput);
+
+    $('composerExpandBtn').addEventListener('click', () => {
+      setComposerExpanded(true);
+      composerBodyEl.focus();
+    });
+    $('composerQuickImageBtn').addEventListener('click', () => {
+      setComposerExpanded(true);
+      $('composerImageInput').value = '';
+      $('composerImageInput').click();
+    });
+    $('composerPinBtn').addEventListener('click', () => {
+      state.composer.pinned = !state.composer.pinned;
+      renderComposerDraftUI();
+      scheduleComposerAutoSave(true);
+    });
+    $('composerChecklistToggleBtn').addEventListener('click', () => {
+      toggleDraftChecklistMode('composer');
+    });
+    $('composerAddCheckItemBtn').addEventListener('click', () => {
+      state.composer.checklist.push({ id: DOMAIN.generateId('chk'), text: '', done: false });
+      renderComposerDraftUI(state.composer.checklist.length - 1);
+      scheduleComposerAutoSave(true);
+    });
+    $('composerAddImageBtn').addEventListener('click', () => {
+      $('composerImageInput').value = '';
+      $('composerImageInput').click();
+    });
+    $('composerImageInput').addEventListener('change', (event) => {
+      addFilesToDraft(event.target.files, 'composer');
+    });
+    $('composerTagInput').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+        event.preventDefault();
+        const val = $('composerTagInput').value.trim();
+        if (val) {
+          appendTagsToArray(state.composer.tags, val);
+          $('composerTagInput').value = '';
+          renderComposerDraftUI();
+          scheduleComposerAutoSave(true);
+        }
+      }
+    });
+    $('composerSaveBtn').addEventListener('click', finishComposerNote);
+    $('quickComposer').addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        finishComposerNote();
+      }
+    });
+
+    // 篩選列事件委派
+    $('filterBar').addEventListener('click', (event) => {
+      const modeBtn = event.target.closest('[data-filter-mode]');
+      if (modeBtn) {
+        state.filters.mode = modeBtn.getAttribute('data-filter-mode');
+        renderNotesBoard();
+        return;
+      }
+      const tagBtn = event.target.closest('[data-filter-tag]');
+      if (tagBtn) {
+        const tag = tagBtn.getAttribute('data-filter-tag');
+        state.filters.tag = state.filters.tag.toLowerCase() === tag.toLowerCase() ? '' : tag;
+        renderNotesBoard();
+        return;
+      }
+      const colorBtn = event.target.closest('[data-filter-color]');
+      if (colorBtn) {
+        const color = colorBtn.getAttribute('data-filter-color');
+        state.filters.color = state.filters.color === color ? '' : color;
+        renderNotesBoard();
+      }
+    });
+
+    $('clearFiltersBtn').addEventListener('click', () => {
+      state.filters.query = '';
+      state.filters.mode = 'all';
+      state.filters.tag = '';
+      state.filters.color = '';
+      $('searchInput').value = '';
+      $('searchClearBtn').classList.add('hidden');
+      renderNotesBoard();
+    });
+
+    // 卡片牆事件委派（已釘選與其他區塊共用）
+    const onGridClick = (event) => {
+      // 點擊便箋內網址或核取方塊列時，交由原生超連結／change 事件處理，不誤開編輯彈窗
+      if (event.target.closest('a.note-link')) return;
+      if (event.target.closest('.card-check-row')) return;
+
+      const actionEl = event.target.closest('[data-action]');
+      if (!actionEl) return;
+      const action = actionEl.getAttribute('data-action');
+      const noteId = actionEl.getAttribute('data-note-id');
+
+      if (action !== 'perm-delete-note' && state.permDeleteConfirmId) {
+        clearPermDeleteConfirm();
+        renderNotesBoard();
+      }
+
+      if (action === 'preview-image') {
+        const idx = Number(actionEl.getAttribute('data-image-index')) || 0;
+        openLightboxForNote(noteId, idx);
+      } else if (action === 'edit-note') {
+        openEditor(noteId);
+      } else if (action === 'toggle-pin') {
+        togglePinOnCard(noteId);
+      } else if (action === 'delete-note') {
+        moveNoteToTrash(noteId);
+      } else if (action === 'restore-note') {
+        restoreNoteFromTrash(noteId);
+      } else if (action === 'perm-delete-note') {
+        handlePermDeleteClick(noteId);
+      } else if (action === 'send-telegram') {
+        handleSendNoteToTelegram(noteId, actionEl);
+      } else if (action === 'filter-tag') {
+        const tag = actionEl.getAttribute('data-tag') || '';
+        state.filters.tag = state.filters.tag.toLowerCase() === tag.toLowerCase() ? '' : tag;
+        renderNotesBoard();
+      }
+    };
+
+    const onGridChange = (event) => {
+      const cb = event.target.closest('input[data-action="toggle-check"]');
+      if (!cb) return;
+      const noteId = cb.getAttribute('data-note-id');
+      const checkId = cb.getAttribute('data-check-id');
+      toggleCheckItemOnCard(noteId, checkId, cb.checked);
+    };
+
+    $('pinnedGrid').addEventListener('click', onGridClick);
+    $('otherGrid').addEventListener('click', onGridClick);
+    $('pinnedGrid').addEventListener('change', onGridChange);
+    $('otherGrid').addEventListener('change', onGridChange);
+
+    // 便箋卡片同區拖曳排序（僅限便箋互相移動，絕不觸發外部加圖或進入新增便箋區）
+    const clearCardDropIndicators = () => {
+      document.querySelectorAll('.note-card.drop-before, .note-card.drop-after').forEach((el) => {
+        el.classList.remove('drop-before', 'drop-after');
+      });
+    };
+
+    const bindGridReorder = (gridEl) => {
+      gridEl.addEventListener('dragstart', (event) => {
+        const card = event.target.closest('.note-card');
+        if (!card) return;
+        const noteId = card.getAttribute('data-note-id');
+        if (!noteId) return;
+        state.draggingNoteId = noteId;
+        state.draggingNotePinned = card.getAttribute('data-note-pinned') === 'true';
+        document.body.classList.add('is-dragging-note');
+        card.classList.add('is-dragging');
+        if (event.dataTransfer) {
+          event.dataTransfer.effectAllowed = 'move';
+          event.dataTransfer.setData('application/x-keep-note-id', noteId);
+        }
+      });
+
+      gridEl.addEventListener('dragover', (event) => {
+        if (!state.draggingNoteId) return;
+        const targetCard = event.target.closest('.note-card');
+        if (!targetCard) return;
+        const targetId = targetCard.getAttribute('data-note-id');
+        const targetPinned = targetCard.getAttribute('data-note-pinned') === 'true';
+        // 只允許同區（已釘選內互移、其他內互移）且非自己
+        if (!targetId || targetId === state.draggingNoteId || targetPinned !== state.draggingNotePinned) {
+          return;
+        }
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        const rect = targetCard.getBoundingClientRect();
+        const insertAfter = event.clientX > rect.left + rect.width / 2;
+        clearCardDropIndicators();
+        targetCard.classList.add(insertAfter ? 'drop-after' : 'drop-before');
+      });
+
+      gridEl.addEventListener('dragleave', (event) => {
+        if (!state.draggingNoteId) return;
+        const targetCard = event.target.closest('.note-card');
+        if (targetCard && !targetCard.contains(event.relatedTarget)) {
+          targetCard.classList.remove('drop-before', 'drop-after');
+        }
+      });
+
+      gridEl.addEventListener('drop', async (event) => {
+        if (!state.draggingNoteId) return;
+        const targetCard = event.target.closest('.note-card');
+        if (!targetCard) return;
+        const targetId = targetCard.getAttribute('data-note-id');
+        const targetPinned = targetCard.getAttribute('data-note-pinned') === 'true';
+        if (!targetId || targetId === state.draggingNoteId || targetPinned !== state.draggingNotePinned) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        const insertAfter = targetCard.classList.contains('drop-after');
+        const draggedId = state.draggingNoteId;
+        clearCardDropIndicators();
+
+        const changed = DOMAIN.reorderNotesInGroup(state.notes, draggedId, targetId, insertAfter);
+        if (changed && changed.length > 0) {
+          await state.db.saveNotesBatch(changed);
+          await reloadNotesAndRender();
+          showToast('已更新便箋順序', 'success');
+        }
+      });
+
+      gridEl.addEventListener('dragend', () => {
+        state.draggingNoteId = null;
+        state.draggingNotePinned = null;
+        document.body.classList.remove('is-dragging-note');
+        clearCardDropIndicators();
+        document.querySelectorAll('.note-card.is-dragging').forEach((el) => {
+          el.classList.remove('is-dragging');
+        });
+      });
+    };
+
+    bindGridReorder($('pinnedGrid'));
+    bindGridReorder($('otherGrid'));
+
+    // 編輯彈窗控制（支援自動儲存與關閉前強制落盤）
+    const editorTitleEl = $('editorTitleInput');
+    const editorBodyEl = $('editorBodyInput');
+    const onEditorTextInput = () => scheduleEditorAutoSave(false);
+    editorTitleEl.addEventListener('compositionstart', () => { state.editor.isComposing = true; });
+    editorTitleEl.addEventListener('compositionend', () => { state.editor.isComposing = false; scheduleEditorAutoSave(false); });
+    editorBodyEl.addEventListener('compositionstart', () => { state.editor.isComposing = true; });
+    editorBodyEl.addEventListener('compositionend', () => { state.editor.isComposing = false; scheduleEditorAutoSave(false); });
+    editorTitleEl.addEventListener('input', onEditorTextInput);
+    editorBodyEl.addEventListener('input', onEditorTextInput);
+
+    $('editorCloseBtn').addEventListener('click', closeEditorWithFlush);
+    // 僅在「按下與放開皆於背景遮罩上」才關閉，避免反白拖曳文字滑出彈窗外時誤關
+    let editorBackdropDown = false;
+    $('editorModal').addEventListener('pointerdown', (event) => {
+      editorBackdropDown = event.target === $('editorModal');
+    });
+    $('editorModal').addEventListener('click', (event) => {
+      const shouldClose = editorBackdropDown && event.target === $('editorModal');
+      editorBackdropDown = false;
+      if (shouldClose) closeEditorWithFlush();
+    });
+    $('editorPinBtn').addEventListener('click', () => {
+      state.editor.pinned = !state.editor.pinned;
+      renderEditorDraftUI();
+      scheduleEditorAutoSave(true);
+    });
+    $('editorChecklistToggleBtn').addEventListener('click', () => {
+      toggleDraftChecklistMode('editor');
+    });
+    $('editorAddCheckItemBtn').addEventListener('click', () => {
+      state.editor.checklist.push({ id: DOMAIN.generateId('chk'), text: '', done: false });
+      renderEditorDraftUI(state.editor.checklist.length - 1);
+      scheduleEditorAutoSave(true);
+    });
+    $('editorAddImageBtn').addEventListener('click', () => {
+      $('editorImageInput').value = '';
+      $('editorImageInput').click();
+    });
+    $('editorImageInput').addEventListener('change', (event) => {
+      addFilesToDraft(event.target.files, 'editor');
+    });
+    $('editorTagInput').addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ',' || event.key === '，') {
+        event.preventDefault();
+        const val = $('editorTagInput').value.trim();
+        if (val) {
+          appendTagsToArray(state.editor.tags, val);
+          $('editorTagInput').value = '';
+          renderEditorDraftUI();
+          scheduleEditorAutoSave(true);
+        }
+      }
+    });
+    $('editorTelegramBtn').addEventListener('click', async () => {
+      const noteId = state.editor.noteId;
+      if (!noteId) return;
+      await flushEditorAutoSave(true);
+      await handleSendNoteToTelegram(noteId, $('editorTelegramBtn'));
+    });
+    $('editorDeleteBtn').addEventListener('click', handleEditorDeleteClick);
+    $('editorSaveBtn').addEventListener('click', closeEditorWithFlush);
+    $('editorDialog').addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+        event.preventDefault();
+        closeEditorWithFlush();
+      }
+    });
+
+    // 全域剪貼簿 Ctrl+V 直接貼圖（純文字貼上完全不干擾）
+    document.addEventListener('paste', (event) => {
+      if (lightbox && lightbox.isOpen()) return;
+      if (!$('importModal').classList.contains('hidden')) return;
+      const imageFiles = IMAGES.extractImageFilesFromClipboard(event);
+      if (imageFiles.length === 0) return;
+
+      event.preventDefault();
+      if (isEditorOpen()) {
+        addFilesToDraft(imageFiles, 'editor');
+      } else {
+        addFilesToDraft(imageFiles, 'composer');
+      }
+    });
+
+    // 全域拖曳外部圖片入便箋（嚴格排除內部便箋拖曳排序）
+    const overlay = $('globalDropOverlay');
+    const isExternalFileDrag = (event) => {
+      if (state.draggingNoteId) return false;
+      const types = event.dataTransfer && event.dataTransfer.types;
+      if (!types) return false;
+      const list = Array.from(types);
+      if (list.includes('application/x-keep-note-id')) return false;
+      return list.includes('Files');
+    };
+
+    window.addEventListener('dragenter', (event) => {
+      if (!isExternalFileDrag(event)) return;
+      if (lightbox && lightbox.isOpen()) return;
+      event.preventDefault();
+      state.dragDepth += 1;
+      overlay.classList.remove('hidden');
+    });
+
+    window.addEventListener('dragover', (event) => {
+      if (!isExternalFileDrag(event)) return;
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    });
+
+    window.addEventListener('dragleave', (event) => {
+      if (!isExternalFileDrag(event)) return;
+      state.dragDepth = Math.max(0, state.dragDepth - 1);
+      if (state.dragDepth === 0) {
+        overlay.classList.add('hidden');
+      }
+    });
+
+    window.addEventListener('drop', (event) => {
+      if (!isExternalFileDrag(event)) return;
+      event.preventDefault();
+      state.dragDepth = 0;
+      overlay.classList.add('hidden');
+      if (lightbox && lightbox.isOpen()) return;
+      const files = event.dataTransfer && event.dataTransfer.files;
+      if (!files || files.length === 0) return;
+
+      if (isEditorOpen()) {
+        addFilesToDraft(files, 'editor');
+      } else {
+        addFilesToDraft(files, 'composer');
+      }
+    });
+
+    // 全域快捷鍵（/ 或 Ctrl+K 搜尋、Esc 關閉彈窗）
+    document.addEventListener('keydown', (event) => {
+      if (lightbox && lightbox.isOpen()) return;
+
+      const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : '';
+      const isTyping = tag === 'input' || tag === 'textarea' || event.target.isContentEditable;
+
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        $('searchInput').focus();
+        $('searchInput').select();
+        return;
+      }
+
+      if (!isTyping && event.key === '/') {
+        event.preventDefault();
+        $('searchInput').focus();
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (!$('telegramModal').classList.contains('hidden')) {
+          closeTelegramModal();
+        } else if (!$('importModal').classList.contains('hidden')) {
+          closeImportModal();
+        } else if (isEditorOpen()) {
+          closeEditorWithFlush();
+        } else if (state.composer.expanded) {
+          finishComposerNote();
+        }
+      }
+    });
+
+    // 離開或重整前若還有防抖中的文字，立刻觸發落盤並釋放 Object URL
+    window.addEventListener('pagehide', () => {
+      if (state.composer.autoSaveTimer) flushComposerAutoSave(false);
+      if (state.editor.autoSaveTimer) flushEditorAutoSave(false);
+      cardThumbPool.revokeAll();
+      draftThumbPool.revokeAll();
+    });
+  }
+
+  function registerPwaSafely() {
+    const isSecureOrigin =
+      location.protocol === 'https:' ||
+      location.hostname === 'localhost' ||
+      location.hostname === '127.0.0.1';
+    if (!isSecureOrigin) return; // file:// 安全略過 Manifest 與 SW，避免 CORS 錯誤
+
+    if (!document.querySelector('link[rel="manifest"]')) {
+      const link = document.createElement('link');
+      link.rel = 'manifest';
+      link.href = 'manifest.webmanifest';
+      document.head.appendChild(link);
+    }
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+  }
+
+  async function bootstrap() {
+    lightbox = new LightboxClass({
+      modal: $('lightboxModal'),
+      viewport: $('lightboxViewport'),
+      panZoomLayer: $('lightboxPanZoomLayer'),
+      rotateLayer: $('lightboxRotateLayer'),
+      img: $('lightboxImg'),
+      title: $('lightboxTitle'),
+      meta: $('lightboxMeta'),
+      counter: $('lightboxCounter'),
+      zoomLabel: $('lightboxZoomLabel'),
+      thumbStrip: $('lightboxThumbStrip'),
+      prevBtn: $('lightboxPrevBtn'),
+      nextBtn: $('lightboxNextBtn'),
+      zoomInBtn: $('lightboxZoomInBtn'),
+      zoomOutBtn: $('lightboxZoomOutBtn'),
+      fitBtn: $('lightboxFitBtn'),
+      rotateLeftBtn: $('lightboxRotateLeftBtn'),
+      rotateRightBtn: $('lightboxRotateRightBtn'),
+      downloadBtn: $('lightboxDownloadBtn'),
+      closeBtn: $('lightboxCloseBtn')
+    });
+
+    bindEvents();
+    state.dbStatus = await state.db.init();
+    await reloadNotesAndRender();
+    registerPwaSafely();
+
+    if (state.dbStatus.mode === 'memory') {
+      showToast('本機資料庫受限，目前已切為暫存模式，關閉前請匯出 ZIP 備份', 'error');
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', bootstrap);
+  } else {
+    bootstrap();
+  }
+})(typeof globalThis !== 'undefined' ? globalThis : window);
