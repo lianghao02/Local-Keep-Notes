@@ -547,3 +547,42 @@ test('F07：完整備份可補回本機遺失圖片，同時保留本機較新�
   assert.equal(localNotes.get('note_rep').title, '本機新版標題');
   assert.equal(localNotes.get('note_rep').updatedAt, 5000);
 });
+
+test('最近修改依釘選分區排列，未完成篩選不影響原有手動順序', () => {
+  const notes = [
+    { id: 'a', mode: 'checklist', checklist: [{ text: '已完成', done: true }], sortOrder: 0, updatedAt: 10 },
+    { id: 'b', mode: 'checklist', checklist: [{ text: '買茶', done: false }], sortOrder: 1, updatedAt: 20 },
+    { id: 'c', pinned: true, body: '提醒', updatedAt: 1 },
+    { id: 'd', deletedAt: 12, mode: 'checklist', checklist: [{ text: '歸檔', done: false }] }
+  ];
+  const ids = options => DOMAIN.filterAndSortNotes(notes, options).map(note => note.id);
+  assert.deepEqual(ids({ order: 'recent' }), ['c', 'b', 'a']);
+  assert.deepEqual(ids({ onlyPending: true }), ['b']);
+  assert.deepEqual(ids({ onlyPending: true, query: '咖啡' }), []);
+  assert.deepEqual(ids({}), ['c', 'a', 'b']);
+});
+
+test('多個查詢詞定位內文最先出現的詞，忽略英文字母大小寫', () => {
+  assert.deepEqual(DOMAIN.firstMatch('測試 ABC 中文', '中文  abc'), { index: 3, length: 3 });
+  assert.equal(DOMAIN.firstMatch('文字', '  '), null);
+  assert.equal(DOMAIN.firstMatch('文字', '找不到'), null);
+});
+
+test('卡片異動採用最新資料，永久刪除僅清理不再共用的原圖', async () => {
+  const NotesDB = require(path.join(ROOT, 'js', 'db.js'));
+  const db = new NotesDB();
+  await db.init();
+  const old = { id: 'a', body: '原文', images: [{ id: 'shared' }, { id: 'own' }] };
+  await db.saveNote(old);
+  await db.saveNote({ ...old, body: '另一分頁的新文字' });
+  await db.changeCards(notes => ({ put: [{ ...notes.find(n => n.id === old.id), pinned: true }] }));
+  assert.equal((await db.getNote('a')).body, '另一分頁的新文字');
+  await db.saveNote({ id: 'b', images: [{ id: 'shared' }] });
+  await db.putImage({ id: 'shared' });
+  await db.putImage({ id: 'own' });
+  await db.changeCards(notes => ({ remove: notes.filter(n => n.id === 'a') }));
+  assert.equal(await db.getNote('a'), null);
+  assert.equal(await db.getImage('own'), null);
+  assert.ok(await db.getImage('shared'));
+  assert.equal(await db.changeCards(() => null), null);
+});

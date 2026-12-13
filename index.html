@@ -19,7 +19,7 @@
         <img src="icons/icon.svg" alt="" class="brand-icon" width="38" height="38">
         <div class="brand-text">
           <h1 class="brand-title">本機便箋手帳</h1>
-          <span class="brand-sub">資料 100% 留存本機，不上傳雲端</span>
+          <span class="brand-sub">本機儲存，手動轉傳才送往 Telegram</span>
         </div>
       </div>
 
@@ -29,7 +29,8 @@
           id="searchInput"
           type="search"
           class="search-input"
-          placeholder="搜尋標題、內文或標籤…（按 / 聚焦）"
+          placeholder="搜尋標題、內文或標籤…"
+          title="按 / 或 Ctrl+K 搜尋"
           aria-label="搜尋便箋"
           autocomplete="off"
         >
@@ -46,15 +47,18 @@
         <span id="storageStatusBadge" class="status-pill status-ok" role="status" aria-live="polite">
           本機已就緒
         </span>
-        <button id="telegramSettingsBtn" type="button" class="btn btn-secondary" data-testid="telegram-settings-btn" title="設定個人 Telegram Bot 以直接轉傳單張便箋圖文">
-          ✈ TG 設定
-        </button>
-        <button id="exportBackupBtn" type="button" class="btn btn-secondary" data-testid="export-backup-btn">
-          匯出備份
-        </button>
-        <button id="importBackupBtn" type="button" class="btn btn-secondary" data-testid="import-backup-btn">
-          匯入還原
-        </button>
+        <button id="toolsButton" type="button" class="btn btn-secondary" aria-expanded="false" aria-controls="toolsMenu">管理</button>
+        <div id="toolsMenu" class="tools-menu">
+          <button id="telegramSettingsBtn" type="button" class="btn btn-secondary" data-testid="telegram-settings-btn" title="設定個人 Telegram Bot 以直接轉傳單張便箋圖文">
+            ✈ TG 設定
+          </button>
+          <button id="exportBackupBtn" type="button" class="btn btn-secondary" data-testid="export-backup-btn">
+            匯出備份
+          </button>
+          <button id="importBackupBtn" type="button" class="btn btn-secondary" data-testid="import-backup-btn">
+            匯入還原
+          </button>
+        </div>
         <input id="importBackupInput" type="file" accept=".zip,application/zip" class="sr-only">
       </div>
     </div>
@@ -70,16 +74,22 @@
             <button type="button" class="filter-chip is-active" data-filter-mode="all">全部</button>
             <button type="button" class="filter-chip" data-filter-mode="pinned">📌 已釘選</button>
             <button type="button" class="filter-chip" data-filter-mode="images">🖼 有圖片</button>
+            <button type="button" class="filter-chip" data-filter-mode="pending">未完成</button>
             <button type="button" class="filter-chip filter-chip-trash" data-filter-mode="trash" data-testid="trash-filter-btn">
               🗑 垃圾桶 <span id="trashCountBadge">(0)</span>
             </button>
           </div>
 
-          <div id="tagFilterList" class="filter-tags" role="group" aria-label="標籤篩選"></div>
-
-          <div id="colorFilterList" class="filter-colors" role="group" aria-label="紙色篩選"></div>
-
+          <button type="button" class="filter-chip" id="filterSummary" aria-expanded="false" aria-controls="extraFilters">標籤與紙色</button>
+          <select id="orderSelect" aria-label="便箋排序方式">
+            <option value="manual">手動排列</option>
+            <option value="recent">最近修改</option>
+          </select>
           <div id="noteCountSummary" class="note-count-summary" aria-live="polite">共 0 則便箋</div>
+          <div id="extraFilters" hidden>
+            <div id="tagFilterList" class="filter-tags" role="group" aria-label="標籤篩選"></div>
+            <div id="colorFilterList" class="filter-colors" role="group" aria-label="紙色篩選"></div>
+          </div>
         </div>
       </section>
 
@@ -108,7 +118,7 @@
         <div class="empty-card">
           <p id="emptyStateTitle" class="empty-title">還沒有任何便箋</p>
           <p id="emptyStateDesc" class="empty-desc">
-            在底部常駐欄輸入文字，或直接按 Ctrl+V 貼上截圖、把外部圖片拖進視窗，就會自動保存在本機瀏覽器資料庫。
+            在下方輸入文字、貼上截圖或選擇圖片，便箋就會自動儲存在這個瀏覽器。
           </p>
           <button id="clearFiltersBtn" type="button" class="btn btn-secondary hidden">清除全部篩選條件</button>
         </div>
@@ -157,7 +167,7 @@
             id="editorBodyInput"
             class="composer-body-input editor-body-input"
             rows="6"
-            placeholder="寫下便箋內容，也可直接 Ctrl+V 貼圖或拖曳圖片至此…"
+            placeholder="寫下便箋內容，也可貼上或拖曳圖片…"
             aria-label="編輯便箋內容"
           ></textarea>
 
@@ -243,15 +253,15 @@
           id="composerBodyInput"
           class="composer-body-input"
           rows="1"
-          placeholder="快速新增便箋：輸入文字，或直接按 Ctrl+V 貼上截圖…"
+          placeholder="寫下便箋…"
           aria-label="便箋內容"
         ></textarea>
         <div class="composer-compact-actions">
-          <button id="composerQuickImageBtn" type="button" class="btn btn-ghost" title="從電腦選擇圖片加入便箋">
+          <button id="composerQuickImageBtn" type="button" class="btn btn-ghost" title="選擇圖片加入便箋">
             🖼 加圖片
           </button>
           <button id="composerExpandBtn" type="button" class="btn btn-primary">
-            ＋ 展開新增
+            ＋ 新增
           </button>
         </div>
       </div>

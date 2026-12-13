@@ -173,6 +173,34 @@ body.modal-open {
   flex-wrap: wrap;
 }
 
+.tools-menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#toolsButton {
+  display: none;
+}
+
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.search-measure {
+  position: fixed;
+  visibility: hidden;
+  pointer-events: none;
+  top: 0;
+  left: 0;
+  white-space: pre-wrap;
+}
+
+.note-card mark {
+  color: var(--series-ink);
+  background: var(--series-gold);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;
@@ -681,6 +709,48 @@ body.is-dragging-note .composer-dock .composer-card {
 /* ==========================================================================
    篩選列
    ========================================================================== */
+#filterSummary {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#filterSummary::after {
+  content: ' ▾';
+}
+
+#filterSummary[aria-expanded="true"]::after {
+  content: ' ▴';
+}
+
+#orderSelect {
+  min-height: 34px;
+  font: inherit;
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--series-ink);
+  background: var(--series-bg-surface);
+  border: 1px solid var(--series-border-strong);
+  border-radius: var(--series-radius-sm);
+  padding-inline: 8px;
+}
+
+#extraFilters {
+  width: 100%;
+  max-height: 30dvh;
+  overflow-y: auto;
+  padding: 5px;
+}
+
+#extraFilters .filter-tags:not(:empty) {
+  margin-bottom: 12px;
+}
+
+.note-card[draggable="false"] {
+  cursor: default;
+}
+
 .filter-bar {
   margin-bottom: 18px;
 }
@@ -1868,7 +1938,23 @@ body.is-editing-note .toast-container {
     box-shadow: 0 0 0 2px var(--series-accent), var(--series-shadow-control);
   }
 
-  body.is-editing-note .note-card .card-thumbs,
+  body.is-editing-note .card-content-area.has-summary-thumb {
+    position: relative;
+    min-height: 68px;
+    padding-left: 76px;
+  }
+
+  .summary-thumb {
+    position: absolute;
+    left: 10px;
+    top: 8px;
+    width: 52px;
+    height: 52px;
+    object-fit: cover;
+    border-radius: var(--series-radius-sm);
+    border: 1px solid var(--series-border-strong);
+  }
+
   body.is-editing-note .note-card .card-tags {
     display: none;
   }
@@ -2053,7 +2139,11 @@ body.is-editing-note .toast-container {
 
 @media (max-width: 767px) {
   .topbar {
-    padding: 10px 12px;
+    padding: max(6px, env(safe-area-inset-top)) 12px 10px;
+  }
+
+  .topbar-inner {
+    gap: 8px;
   }
 
   .brand-sub,
@@ -2061,15 +2151,75 @@ body.is-editing-note .toast-container {
     display: none;
   }
 
+  .brand-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .brand-title {
+    font-size: 0.96rem;
+  }
+
+  .search-box {
+    order: 3;
+    flex-basis: 100%;
+    max-width: none;
+  }
+
   .topbar-actions {
-    width: 100%;
-    margin-left: 0;
-    justify-content: space-between;
+    gap: 6px;
+  }
+
+  #toolsButton {
+    display: inline-flex;
+    padding: 4px 9px;
+    font-size: 0.85rem;
+  }
+
+  .tools-menu {
+    display: none;
+    position: absolute;
+    right: 12px;
+    top: calc(100% - 2px);
+    padding: 12px;
+    background: var(--series-bg-surface);
+    border: var(--series-border-w) solid var(--series-border-strong);
+    border-radius: var(--series-radius-lg);
+    box-shadow: var(--series-shadow-card);
+  }
+
+  .tools-menu.is-open {
+    display: grid;
   }
 
   .status-pill {
-    font-size: 0.78rem;
+    font-size: 0.75rem;
+    padding: 3px 6px;
+    min-height: 30px;
   }
+
+  .filter-row, .filter-modes {
+    gap: 6px;
+  }
+
+  .filter-row {
+    padding: 8px;
+  }
+
+  .filter-modes {
+    display: contents;
+  }
+
+  .filter-chip, #orderSelect {
+    min-height: 44px;
+    font-size: 0.82rem;
+    padding-inline: 9px;
+  }
+
+  .editor-dialog .editor-body-input {
+    flex-shrink: 0;
+  }
+
 
   .btn {
     min-height: var(--series-touch-min);
@@ -2077,28 +2227,27 @@ body.is-editing-note .toast-container {
   }
 
   .workspace {
-    padding: 14px 12px 148px;
+    padding: 12px 12px 100px;
   }
 
   .composer-dock {
     padding: 8px 10px max(10px, env(safe-area-inset-bottom));
   }
 
+  .composer-card[data-expanded="false"] {
+    padding: 7px 10px;
+  }
+
   .composer-card[data-expanded="false"] .composer-body-input {
-    height: auto;
-    min-height: 52px;
-    font-size: 0.9rem;
-    line-height: 1.4;
-    padding: 6px 2px;
+    min-height: 44px;
+    min-width: 0;
+    font-size: 1rem;
+    padding: 10px 0;
   }
 
-  .composer-collapsed-row {
-    flex-wrap: wrap;
-  }
-
-  .composer-compact-actions {
-    width: 100%;
-    justify-content: flex-end;
+  .composer-compact-actions .btn {
+    padding-inline: 7px;
+    font-size: 0.85rem;
   }
 
   .notes-grid {
@@ -2111,14 +2260,16 @@ body.is-editing-note .toast-container {
   }
 
   .card-act-btn {
-    min-height: 34px;
+    min-height: 44px;
+    min-width: 44px;
     padding: 4px 8px;
     font-size: 0.8rem;
   }
 
   .note-count-summary {
-    width: 100%;
-    margin-left: 0;
+    margin-left: auto;
+    font-size: 0.78rem;
+    white-space: normal;
   }
 
   .modal-backdrop {
@@ -2140,4 +2291,11 @@ body.is-editing-note .toast-container {
   .lightbox-filename {
     max-width: 150px;
   }
+}
+
+@media (max-width: 359px) {
+  .brand-icon { display: none; }
+  .filter-chip { padding-inline: 7px; }
+  .card-actions { gap: 4px; }
+  .card-act-btn { padding-inline: 5px; }
 }

@@ -209,6 +209,55 @@
       }
     }
 
+    // 在同一筆交易讀取最新便箋、計算卡片操作、回寫差異並清理不再引用的圖。
+    // plan 必須同步回傳 { put, remove }，回傳 null 表示操作對象已改變。
+    async changeCards(plan) {
+      const prepare = (notes) => {
+        const changes = plan(notes);
+        if (!changes) return null;
+        const { put = [], remove = [] } = changes;
+        const imageIds = new Set();
+        if (remove.length) {
+          const removedIds = new Set(remove.map(n => n.id));
+          for (const n of remove) for (const img of n.images || []) imageIds.add(img.id);
+          for (const n of notes) {
+            if (!removedIds.has(n.id)) for (const img of n.images || []) imageIds.delete(img.id);
+          }
+        }
+        return { put, remove, imageIds: [...imageIds] };
+      };
+
+      if (this.mode === 'memory') {
+        const changes = prepare([...this.memNotes.values()]);
+        if (!changes) return null;
+        for (const n of changes.put) this.memNotes.set(n.id, n);
+        for (const n of changes.remove) this.memNotes.delete(n.id);
+        for (const id of changes.imageIds) this.memImages.delete(id);
+        await this.markDirty();
+        return changes;
+      }
+
+      const { NOTES, META, IMAGES } = CONFIG.STORES;
+      return this._runTx([NOTES, META, IMAGES], 'readwrite', (tx, setResult) => {
+        const store = tx.objectStore(NOTES);
+        const meta = tx.objectStore(META);
+        const request = store.getAll();
+        request.onsuccess = () => {
+          const changes = prepare(request.result);
+          setResult(changes);
+          if (!changes) return;
+          for (const n of changes.put) store.put(n);
+          for (const n of changes.remove) store.delete(n.id);
+          for (const id of changes.imageIds) tx.objectStore(IMAGES).delete(id);
+          const dirty = meta.get('dirtyChanges');
+          dirty.onsuccess = () => {
+            meta.put({ key: 'dirtyChanges', value: (Number(dirty.result?.value) || 0) + 1 });
+            meta.put({ key: 'lastChangedAt', value: Date.now() });
+          };
+        };
+      });
+    }
+
     async saveNotesBatch(notes) {
       if (!Array.isArray(notes) || notes.length === 0) return;
       if (this.mode === 'memory') {

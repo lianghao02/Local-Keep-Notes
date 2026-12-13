@@ -213,6 +213,17 @@
     return Boolean(note && typeof note.deletedAt === 'number' && Number.isFinite(note.deletedAt) && note.deletedAt > 0);
   }
 
+  function firstMatch(text, query) {
+    if (!text || !query || !query.trim()) return null;
+    const lower = text.toLowerCase();
+    let hit = null;
+    for (const term of query.toLowerCase().trim().split(/\s+/)) {
+      const index = lower.indexOf(term);
+      if (index >= 0 && (!hit || index < hit.index)) hit = { index, length: term.length };
+    }
+    return hit;
+  }
+
   function filterAndSortNotes(notes, criteria) {
     const list = Array.isArray(notes) ? notes : [];
     const filter = criteria && typeof criteria === 'object' ? criteria : {};
@@ -229,6 +240,8 @@
     const onlyTrashed = Boolean(filter.onlyTrashed);
 
     const filtered = list.filter((note) => {
+      if (filter.onlyPending && !(note?.mode === 'checklist' &&
+        note.checklist?.some(item => !item.done && item.text.trim()))) return false;
       if (!note) return false;
       const trashed = isNoteTrashed(note);
       if (onlyTrashed) {
@@ -268,6 +281,9 @@
     return filtered.sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) {
         return a.pinned ? -1 : 1;
+      }
+      if (filter.order === 'recent' && b.updatedAt !== a.updatedAt) {
+        return (b.updatedAt || 0) - (a.updatedAt || 0);
       }
       const hasOrderA = typeof a.sortOrder === 'number' && Number.isFinite(a.sortOrder);
       const hasOrderB = typeof b.sortOrder === 'number' && Number.isFinite(b.sortOrder);
@@ -522,6 +538,7 @@
     createNoteRecord,
     isNoteEmpty,
     isNoteTrashed,
+    firstMatch,
     filterAndSortNotes,
     getNextTopSortOrder,
     reorderNotesInGroup,
