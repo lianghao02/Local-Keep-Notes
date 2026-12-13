@@ -938,46 +938,10 @@
       card.setAttribute('aria-current', 'true');
     }
 
-    // 縮圖網格（最多顯示 4 格，超過於第 4 格顯示 +N）
-    if (!splitActive && Array.isArray(note.images) && note.images.length > 0) {
-      const showCount = Math.min(4, note.images.length);
-      const thumbsWrap = document.createElement('div');
-      thumbsWrap.className = 'card-thumbs';
-      thumbsWrap.setAttribute('data-count', String(showCount));
+    const noteImages = Array.isArray(note.images) ? note.images : [];
+    const hasImages = noteImages.length > 0;
 
-      for (let i = 0; i < showCount; i += 1) {
-        const imgMeta = note.images[i];
-        const btn = document.createElement('button');
-        btn.type = 'button';
-        btn.className = 'card-thumb-btn';
-        btn.setAttribute('data-action', 'preview-image');
-        btn.setAttribute('data-note-id', note.id);
-        btn.setAttribute('data-image-index', String(i));
-        btn.setAttribute('aria-label', '開啟大圖預覽：' + imgMeta.name);
-        btn.title = '點開大圖預覽';
-
-        const img = document.createElement('img');
-        img.className = 'card-thumb-img';
-        img.alt = imgMeta.name;
-        img.loading = 'lazy';
-        img.draggable = false;
-        img.setAttribute('data-thumb-img-id', imgMeta.id);
-        btn.appendChild(img);
-
-        if (i === 3 && note.images.length > 4) {
-          const more = document.createElement('span');
-          more.className = 'card-thumb-more';
-          more.textContent = '+' + (note.images.length - 4);
-          btn.appendChild(more);
-        }
-
-        thumbsWrap.appendChild(btn);
-      }
-
-      card.appendChild(thumbsWrap);
-    }
-
-    // 文字／待辦清單主體（點一般區域開啟編輯，點網址開新分頁、點核取方塊原地勾選）
+    // 文字／待辦清單主體（點一般區域開啟編輯，點網址開新分頁、點核取方塊原地勾選、點右側縮圖或膠囊開燈箱）
     const contentArea = document.createElement('div');
     contentArea.className = 'card-content-area';
     if (!isTrashed) {
@@ -990,11 +954,11 @@
       }
     }
 
-    if (splitActive && note.images?.length) {
+    if (splitActive && hasImages) {
       const preview = document.createElement('img');
       preview.className = 'summary-thumb';
-      preview.alt = note.images[0].name || '附件縮圖';
-      preview.dataset.thumbImgId = note.images[0].id;
+      preview.alt = noteImages[0].name || '附件縮圖';
+      preview.dataset.thumbImgId = noteImages[0].id;
       preview.draggable = false;
       contentArea.classList.add('has-summary-thumb');
       contentArea.appendChild(preview);
@@ -1011,6 +975,12 @@
       ? note.checklist.filter((item) => item && item.text && item.text.trim())
       : [];
 
+    const mainRow = document.createElement('div');
+    mainRow.className = 'card-main-row';
+
+    const mainText = document.createElement('div');
+    mainText.className = 'card-main-text';
+
     if (activeChecklist.length > 0) {
       const listWrap = document.createElement('div');
       listWrap.className = 'card-checklist';
@@ -1020,7 +990,7 @@
       ];
       const matchIndex = ordered.findIndex(item => DOMAIN.firstMatch(item.text, state.filters.query));
       if (matchIndex > 0) ordered.unshift(ordered.splice(matchIndex, 1)[0]);
-      const maxVisible = 8;
+      const maxVisible = ordered.length > 5 ? 4 : 5;
       ordered.slice(0, maxVisible).forEach((item) => {
         const row = document.createElement('label');
         row.className = 'card-check-row' + (item.done ? ' is-done' : '');
@@ -1049,28 +1019,79 @@
         moreEl.textContent = '… 還有 ' + (ordered.length - maxVisible) + ' 個項目';
         listWrap.appendChild(moreEl);
       }
-      contentArea.appendChild(listWrap);
+      mainText.appendChild(listWrap);
     } else if (note.body) {
       const bodyEl = document.createElement('p');
       bodyEl.className = 'card-body';
       appendLinkedText(bodyEl, note.body);
-      contentArea.appendChild(bodyEl);
-    }
-
-    if (!note.title && !note.body && activeChecklist.length === 0 && note.images.length > 0) {
+      mainText.appendChild(bodyEl);
+    } else if (hasImages) {
       const imgOnly = document.createElement('p');
-      imgOnly.className = 'card-body';
-      imgOnly.textContent = '圖片便箋（' + note.images.length + ' 張）';
-      contentArea.appendChild(imgOnly);
+      imgOnly.className = 'card-body card-body-muted';
+      imgOnly.textContent = '圖片便箋（' + noteImages.length + ' 張）';
+      mainText.appendChild(imgOnly);
     }
 
+    mainRow.appendChild(mainText);
+
+    // 卡片牆右側圖片註記（A：方形封面縮圖＋張數角標；B：可點擊「🖼 N 張」膠囊；皆可直開大圖燈箱）
+    if (!splitActive && hasImages) {
+      const firstImg = noteImages[0];
+      const mediaAside = document.createElement('div');
+      mediaAside.className = 'card-media-aside';
+      mediaAside.setAttribute('data-testid', 'card-media-aside');
+
+      const thumbBtn = document.createElement('button');
+      thumbBtn.type = 'button';
+      thumbBtn.className = 'card-side-thumb-btn';
+      thumbBtn.setAttribute('data-action', 'preview-image');
+      thumbBtn.setAttribute('data-note-id', note.id);
+      thumbBtn.setAttribute('data-image-index', '0');
+      thumbBtn.setAttribute('data-testid', 'card-side-thumb-btn');
+      thumbBtn.setAttribute('aria-label', '開啟大圖預覽：' + (firstImg.name || '圖片'));
+      thumbBtn.title = '點開大圖預覽';
+
+      const img = document.createElement('img');
+      img.className = 'card-thumb-img';
+      img.alt = firstImg.name || '便箋縮圖';
+      img.loading = 'lazy';
+      img.draggable = false;
+      img.setAttribute('data-thumb-img-id', firstImg.id);
+      thumbBtn.appendChild(img);
+
+      if (noteImages.length > 1) {
+        const more = document.createElement('span');
+        more.className = 'card-side-thumb-more';
+        more.textContent = '+' + (noteImages.length - 1);
+        thumbBtn.appendChild(more);
+      }
+
+      const mediaPill = document.createElement('button');
+      mediaPill.type = 'button';
+      mediaPill.className = 'card-media-pill';
+      mediaPill.setAttribute('data-action', 'preview-image');
+      mediaPill.setAttribute('data-note-id', note.id);
+      mediaPill.setAttribute('data-image-index', '0');
+      mediaPill.setAttribute('data-testid', 'card-media-pill');
+      mediaPill.setAttribute('aria-label', '檢視全部 ' + noteImages.length + ' 張圖片');
+      mediaPill.title = '檢視全部 ' + noteImages.length + ' 張圖片';
+      mediaPill.textContent = '🖼 ' + noteImages.length + ' 張';
+
+      mediaAside.appendChild(thumbBtn);
+      mediaAside.appendChild(mediaPill);
+      mainRow.appendChild(mediaAside);
+    }
+
+    contentArea.appendChild(mainRow);
     card.appendChild(contentArea);
 
-    // 標籤膠囊
+    // 標籤膠囊（卡片牆最多顯示 3 個，超過折疊為 +N 以維持單行等高）
     if (Array.isArray(note.tags) && note.tags.length > 0) {
       const tagsWrap = document.createElement('div');
       tagsWrap.className = 'card-tags';
-      for (const tag of note.tags) {
+      const maxTags = 3;
+      const visibleTags = note.tags.slice(0, maxTags);
+      for (const tag of visibleTags) {
         const tagBtn = document.createElement('button');
         tagBtn.type = 'button';
         tagBtn.className = 'card-tag-badge';
@@ -1078,6 +1099,13 @@
         tagBtn.setAttribute('data-tag', tag);
         tagBtn.textContent = '#' + tag;
         tagsWrap.appendChild(tagBtn);
+      }
+      if (note.tags.length > maxTags) {
+        const moreTag = document.createElement('span');
+        moreTag.className = 'card-tag-more';
+        moreTag.textContent = '+' + (note.tags.length - maxTags);
+        moreTag.title = '尚有 ' + (note.tags.length - maxTags) + ' 個標籤';
+        tagsWrap.appendChild(moreTag);
       }
       card.appendChild(tagsWrap);
     }
@@ -1217,7 +1245,7 @@
   async function hydrateVisibleCardThumbs(visibleNotes, seq) {
     const neededKeys = new Set();
     for (const note of visibleNotes) {
-      const showCount = Math.min(isSplitViewActive() ? 1 : 4, (note.images || []).length);
+      const showCount = Math.min(1, (note.images || []).length);
       for (let i = 0; i < showCount; i += 1) {
         neededKeys.add('card:' + note.images[i].id);
       }
