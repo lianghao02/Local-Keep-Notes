@@ -586,3 +586,41 @@ test('卡片異動採用最新資料，永久刪除僅清理不再共用的原�
   assert.ok(await db.getImage('shared'));
   assert.equal(await db.changeCards(() => null), null);
 });
+
+test('Telegram 自動抓取 Chat ID：去重、最新優先與空結果提示', async () => {
+  await assert.rejects(() => TELEGRAM.detectChatIds({ botToken: '' }), /請先輸入 Bot Token/);
+
+  const emptyFetch = async () => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ ok: true, result: [] })
+  });
+  await assert.rejects(
+    () => TELEGRAM.detectChatIds({ botToken: '123:ABC' }, emptyFetch),
+    /目前沒有偵測到對話紀錄/
+  );
+
+  let calledUrl = '';
+  const multiFetch = async (url) => {
+    calledUrl = url;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        result: [
+          { update_id: 1, message: { chat: { id: 111222, type: 'private', first_name: '小明', username: 'ming' } } },
+          { update_id: 2, message: { chat: { id: -100999888, type: 'supergroup', title: '傳來傳去' } } },
+          { update_id: 3, message: { chat: { id: 111222, type: 'private', first_name: '小明', username: 'ming' } } }
+        ]
+      })
+    };
+  };
+  const chats = await TELEGRAM.detectChatIds({ botToken: '123:ABC' }, multiFetch);
+  assert.match(calledUrl, /\/getUpdates$/);
+  assert.equal(chats.length, 2);
+  assert.equal(chats[0].id, '111222');
+  assert.match(chats[0].label, /個人對話 · 小明 \(@ming\)/);
+  assert.equal(chats[1].id, '-100999888');
+  assert.equal(chats[1].label, '群組 · 傳來傳去');
+});

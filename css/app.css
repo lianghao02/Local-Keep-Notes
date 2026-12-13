@@ -1385,15 +1385,177 @@ body.is-dragging-note .composer-dock .composer-card {
   background: var(--series-bg-surface-warm);
 }
 
-.import-dialog,
-.tg-dialog {
+.import-dialog {
   max-width: 560px;
 }
 
+.tg-dialog {
+  max-width: 600px;
+}
+
+.tg-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 10px 16px;
+  background: var(--series-bg-surface-warm);
+  border-bottom: 1.5px solid rgba(30, 41, 59, 0.14);
+  flex-shrink: 0;
+}
+
+.tg-tab-btn {
+  flex: 1 1 0;
+  min-height: 38px;
+  padding: 6px 12px;
+  border-radius: var(--series-radius-pill);
+  border: var(--series-border-w) solid var(--series-border-strong);
+  background: var(--series-bg-surface);
+  color: var(--series-ink);
+  font-family: inherit;
+  font-size: 0.9rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color 120ms ease, box-shadow 120ms ease, transform 100ms ease;
+}
+
+.tg-tab-btn:hover {
+  background: var(--series-gold-soft);
+}
+
+.tg-tab-btn.is-active {
+  background: var(--series-gold);
+  box-shadow: var(--series-shadow-chip);
+}
+
+.tg-intro-row {
+  margin-bottom: 14px;
+}
+
 .tg-desc {
-  margin: 0 0 14px;
+  margin: 0 0 6px;
   font-size: 0.9rem;
   color: var(--series-muted);
+}
+
+.tg-inline-link-btn {
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--series-accent-deep);
+  font-family: inherit;
+  font-size: 0.88rem;
+  font-weight: 800;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.tg-inline-link-btn:hover {
+  color: var(--series-ink);
+}
+
+.tg-guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tg-guide-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--series-radius-md);
+  border: 1.5px solid rgba(30, 41, 59, 0.22);
+  background: var(--series-bg-surface-warm);
+}
+
+.tg-step-num {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--series-accent);
+  color: var(--series-on-accent);
+  font-size: 0.82rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.tg-step-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tg-step-title {
+  margin: 0 0 5px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--series-ink);
+  line-height: 1.4;
+}
+
+.tg-step-text {
+  margin: 0;
+  font-size: 0.87rem;
+  line-height: 1.58;
+  color: var(--series-ink);
+}
+
+.tg-step-callout {
+  margin: 7px 0 0;
+  padding: 6px 9px;
+  border-radius: var(--series-radius-sm);
+  border: 1.5px solid var(--series-border-warm);
+  background: var(--series-gold-soft);
+  font-size: 0.84rem;
+  font-weight: 700;
+  line-height: 1.48;
+  color: var(--series-ink);
+}
+
+.tg-step-sublist {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 0.86rem;
+  line-height: 1.55;
+  color: var(--series-ink);
+}
+
+.tg-guide-faq {
+  margin-top: 12px;
+  padding: 11px 12px;
+  border-radius: var(--series-radius-md);
+  border: 1.5px dashed var(--series-border-warm);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.tg-faq-title {
+  margin: 0 0 6px;
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--series-ink);
+}
+
+.tg-code {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid rgba(30, 41, 59, 0.22);
+  background: var(--series-bg-surface);
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--series-accent-deep);
+  word-break: break-all;
 }
 
 .form-field {
@@ -1419,6 +1581,55 @@ body.is-dragging-note .composer-dock .composer-card {
   background: var(--series-bg-surface);
   border: var(--series-border-w) solid var(--series-border-strong);
   border-radius: var(--series-radius-md);
+}
+
+.form-input-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.form-input-row .form-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tg-detect-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+  min-height: 42px;
+  padding: 6px 12px;
+}
+
+.tg-detected-chats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.tg-chat-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: var(--series-radius-pill);
+  border: 1.5px solid var(--series-border-strong);
+  background: var(--series-bg-surface);
+  color: var(--series-ink);
+  font-family: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tg-chat-chip:hover {
+  background: var(--series-gold-soft);
+}
+
+.tg-chat-chip.is-selected {
+  background: var(--series-gold);
+  box-shadow: var(--series-shadow-chip);
 }
 
 .form-checkbox-row {

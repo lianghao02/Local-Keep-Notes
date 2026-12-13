@@ -178,6 +178,57 @@
     };
   }
 
+  function buildChatDisplayLabel(chat) {
+    if (!chat || typeof chat !== 'object') return '未知對話';
+    const type = String(chat.type || 'private');
+    const typeLabel = type === 'private'
+      ? '個人對話'
+      : type === 'channel'
+        ? '頻道'
+        : (type === 'group' || type === 'supergroup')
+          ? '群組'
+          : type;
+    const fullName = [chat.first_name, chat.last_name].filter(Boolean).join(' ').trim();
+    const name = chat.title || fullName || (chat.username ? '@' + chat.username : '');
+    const handle = chat.username && name !== '@' + chat.username ? ' (@' + chat.username + ')' : '';
+    return name ? typeLabel + ' · ' + name + handle : typeLabel;
+  }
+
+  async function detectChatIds(settings, fetchFn) {
+    const s = settings || getSettings();
+    if (!s.botToken) throw new Error('請先輸入 Bot Token。');
+    const updates = await callTelegramApi(s.botToken, 'getUpdates', null, fetchFn);
+    const list = Array.isArray(updates) ? updates : [];
+    const seen = new Set();
+    const chats = [];
+
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      const u = list[i];
+      if (!u || typeof u !== 'object') continue;
+      const chat = (u.message && u.message.chat) ||
+        (u.edited_message && u.edited_message.chat) ||
+        (u.channel_post && u.channel_post.chat) ||
+        (u.edited_channel_post && u.edited_channel_post.chat) ||
+        (u.my_chat_member && u.my_chat_member.chat) ||
+        (u.callback_query && u.callback_query.message && u.callback_query.message.chat) ||
+        null;
+      if (!chat || chat.id === undefined || chat.id === null) continue;
+      const idStr = String(chat.id);
+      if (seen.has(idStr)) continue;
+      seen.add(idStr);
+      chats.push({
+        id: idStr,
+        type: String(chat.type || 'private'),
+        label: buildChatDisplayLabel(chat)
+      });
+    }
+
+    if (chats.length === 0) {
+      throw new Error('目前沒有偵測到對話紀錄：請先到你的機器人聊天室按 Start 並傳送一則新訊息（例如 hi），再按一次「🔍 自動抓取」。');
+    }
+    return chats;
+  }
+
   async function sendNoteToTelegram(note, resolveImageBlobFn, settings, fetchFn) {
     const s = settings || getSettings();
     if (!isConfigured(s)) {
@@ -282,6 +333,7 @@
     splitTextChunks,
     translateTelegramError,
     testConnection,
+    detectChatIds,
     sendNoteToTelegram
   };
 

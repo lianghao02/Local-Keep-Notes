@@ -374,30 +374,144 @@
         <button id="tgCloseBtn" type="button" class="icon-btn" aria-label="關閉 Telegram 設定">✕</button>
       </div>
 
-      <div class="modal-body">
-        <p class="tg-desc">
-          設定你個人的 Telegram Bot 後，即可直接把單張便箋的文字、待辦清單與圖片轉傳至你的 Telegram（不打包 ZIP）。憑證僅留存於本機，絕不寫入備份檔。
-        </p>
-
-        <label class="form-field">
-          <span class="form-label">Bot Token（向 @BotFather 申請）</span>
-          <input id="tgBotTokenInput" type="password" class="form-input" placeholder="例如：123456789:AAH..." autocomplete="off">
-        </label>
-
-        <label class="form-field">
-          <span class="form-label">目標 Chat ID（個人對話或私人頻道 ID）</span>
-          <input id="tgChatIdInput" type="text" class="form-input" placeholder="例如：987654321 或 -1001234567890" autocomplete="off">
-        </label>
-
-        <label class="form-checkbox-row">
-          <input id="tgRememberInput" type="checkbox">
-          <span>記住在這台瀏覽器（僅建議私人裝置勾選；不勾選則關閉分頁自動清除）</span>
-        </label>
-
-        <p id="tgStatusMsg" class="tg-status-msg" aria-live="polite"></p>
+      <div id="tgTabList" class="tg-tabs" role="tablist" aria-label="Telegram 設定與教學頁籤">
+        <button
+          id="tgTabSettings"
+          type="button"
+          class="tg-tab-btn is-active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="tgPanelSettings"
+          data-tg-tab="settings"
+          data-testid="tg-tab-settings"
+        >
+          ⚙ 連線設定
+        </button>
+        <button
+          id="tgTabGuide"
+          type="button"
+          class="tg-tab-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="tgPanelGuide"
+          data-tg-tab="guide"
+          data-testid="tg-tab-guide"
+        >
+          📖 申請與設定教學
+        </button>
       </div>
 
-      <div class="modal-footer import-footer">
+      <div id="tgModalBody" class="modal-body">
+        <div id="tgPanelSettings" class="tg-tab-panel" role="tabpanel" aria-labelledby="tgTabSettings">
+          <div class="tg-intro-row">
+            <p class="tg-desc">
+              設定你個人的 Telegram Bot 後，即可直接把單張便箋的文字、待辦清單與圖片轉傳至你的 Telegram（不打包 ZIP）。憑證僅留存於本機，絕不寫入備份檔。
+            </p>
+            <button id="tgOpenGuideInlineBtn" type="button" class="tg-inline-link-btn" data-testid="tg-open-guide-btn">
+              第一次設定？看 4 步驟教學 →
+            </button>
+          </div>
+
+          <label class="form-field">
+            <span class="form-label">Bot Token（向 @BotFather 申請）</span>
+            <input id="tgBotTokenInput" type="password" class="form-input" placeholder="例如：123456789:AAH..." autocomplete="off">
+          </label>
+
+          <div class="form-field">
+            <label class="form-label" for="tgChatIdInput">目標 Chat ID（個人對話或私人頻道 ID）</label>
+            <div class="form-input-row">
+              <input id="tgChatIdInput" type="text" class="form-input" placeholder="例如：987654321 或 -1001234567890" autocomplete="off">
+              <button id="tgDetectChatIdBtn" type="button" class="btn btn-secondary tg-detect-btn" data-testid="tg-detect-chat-id-btn" title="從你的 Bot 最近對話自動帶入 Chat ID">
+                🔍 自動抓取
+              </button>
+            </div>
+            <div id="tgDetectedChats" class="tg-detected-chats hidden" aria-label="偵測到的對話清單"></div>
+          </div>
+
+          <label class="form-checkbox-row">
+            <input id="tgRememberInput" type="checkbox">
+            <span>記住在這台瀏覽器（僅建議私人裝置勾選；不勾選則關閉分頁自動清除）</span>
+          </label>
+
+          <p id="tgStatusMsg" class="tg-status-msg" aria-live="polite"></p>
+        </div>
+
+        <div id="tgPanelGuide" class="tg-tab-panel tg-guide-panel hidden" role="tabpanel" aria-labelledby="tgTabGuide" data-testid="tg-panel-guide">
+          <ol class="tg-guide-steps">
+            <li class="tg-guide-step">
+              <span class="tg-step-num" aria-hidden="true">1</span>
+              <div class="tg-step-content">
+                <h3 class="tg-step-title">向 <code class="tg-code">@BotFather</code> 建立個人機器人（取得 Bot Token）</h3>
+                <p class="tg-step-text">
+                  打開 Telegram 搜尋 <code class="tg-code">@BotFather</code>（認明藍色官方認證勾勾），進入對話並傳送 <code class="tg-code">/newbot</code>。依序輸入<strong>顯示名稱</strong>（如「我的便箋轉傳」）與以 <code class="tg-code">bot</code> 結尾的<strong>帳號</strong>（如 <code class="tg-code">my_notes_2026_bot</code>），建立後複製回覆中的 <strong>HTTP API token</strong>（格式如 <code class="tg-code">123456789:AAH...</code>）。
+                </p>
+              </div>
+            </li>
+
+            <li class="tg-guide-step">
+              <span class="tg-step-num" aria-hidden="true">2</span>
+              <div class="tg-step-content">
+                <h3 class="tg-step-title">先跟自己的機器人按 Start（必做）</h3>
+                <p class="tg-step-text">
+                  點擊 <code class="tg-code">@BotFather</code> 給你的機器人連結（<code class="tg-code">t.me/你的機器人帳號</code>）進入聊天室，按 <strong>Start（開始）</strong>並隨意發送一則訊息（例如 <code class="tg-code">hi</code>）。
+                </p>
+                <p class="tg-step-callout">
+                  ⚠ 沒先傳過訊息給機器人，Telegram 會阻擋機器人主動傳訊，並回報 <code class="tg-code">chat not found</code>。
+                </p>
+              </div>
+            </li>
+
+            <li class="tg-guide-step">
+              <span class="tg-step-num" aria-hidden="true">3</span>
+              <div class="tg-step-content">
+                <h3 class="tg-step-title">取得目標 Chat ID（個人對話或私人頻道）</h3>
+                <ul class="tg-step-sublist">
+                  <li>
+                    <strong>最省事（推薦）：直接點「🔍 自動抓取」</strong>：
+                    完成步驟 2（對自己的機器人傳送過訊息）後，切回「⚙ 連線設定」貼入 Bot Token，直接點目標 Chat ID 旁的<strong>「🔍 自動抓取」</strong>就會自動帶入；若同時偵測到個人對話與群組，點選下方項目即可切換。
+                  </li>
+                  <li>
+                    <strong>手動方式 A：直接用瀏覽器查詢（不需加第三方機器人）</strong>：
+                    完成步驟 2 後，另開瀏覽器新分頁，於網址列輸入 <code class="tg-code">api.telegram.org/bot你的Token/getUpdates</code>（注意 <code class="tg-code">bot</code> 後面<strong>不要加空格</strong>，直接緊接貼上 Token）。在回傳內容中找到 <code class="tg-code">"chat":{"id": 數字}</code>，該純數字（如 <code class="tg-code">987654321</code>）即為你的個人 Chat ID。
+                  </li>
+                  <li>
+                    <strong>如果顯示沒有對話或 <code class="tg-code">{"ok":true,"result":[]}</code></strong>：
+                    先切回自己的機器人聊天室<strong>再傳一則新訊息</strong>（如 <code class="tg-code">123</code>）並立刻重試「🔍 自動抓取」或對瀏覽器按 <strong>F5 重新整理</strong>；若仍為空，先點「測試連線」或將瀏覽器網址結尾改為 <code class="tg-code">getMe</code> 核對 <code class="tg-code">"username"</code> 是否跟你剛才發訊的機器人完全一致。
+                  </li>
+                  <li>
+                    <strong>手動方式 B：向 <code class="tg-code">@userinfobot</code> 查詢（備用）</strong>：
+                    在 Telegram 搜尋 <code class="tg-code">@userinfobot</code>，務必核對名稱下方灰色帳號小字<strong>一字不差完全等於 <code class="tg-code">@userinfobot</code></strong>（避開多底線／數字的山寨帳號），按 Start 即可看到你的 <code class="tg-code">Id</code> 數字。
+                  </li>
+                  <li>
+                    <strong>傳到私人頻道／群組</strong>：將機器人加入該頻道或群組並設為<strong>管理員</strong>（具發佈訊息權限），先發一則訊息後再點「🔍 自動抓取」或以 <code class="tg-code">getUpdates</code> 查出群組對應的<strong>負數 ID</strong>（群組常見為負數、頻道／超級群組以 <code class="tg-code">-100</code> 開頭，如 <code class="tg-code">-1001234567890</code>）。
+                  </li>
+                </ul>
+              </div>
+            </li>
+
+            <li class="tg-guide-step">
+              <span class="tg-step-num" aria-hidden="true">4</span>
+              <div class="tg-step-content">
+                <h3 class="tg-step-title">測試連線並開始轉傳</h3>
+                <p class="tg-step-text">
+                  切回「⚙ 連線設定」貼入 Bot Token 與 Chat ID，先點<strong>「測試連線」</strong>確認顯示你的機器人名稱，再按<strong>「儲存設定」</strong>。之後點任一張便箋的<strong>「✈ 傳送」</strong>即可直接送出文字、待辦清單與圖片。
+                </p>
+              </div>
+            </li>
+          </ol>
+
+          <section class="tg-guide-faq" aria-label="隱私安全與常見問題">
+            <h3 class="tg-faq-title">🔒 隱私安全與常見排除</h3>
+            <ul class="tg-step-sublist">
+              <li><strong>本機隔離與安全提醒</strong>：憑證僅留存於本機，<strong>絕不寫入 ZIP 備份檔</strong>；公用電腦請勿勾選「記住在這台瀏覽器」。若 Bot Token 不慎外洩（例如截圖露出網址列），可向 <code class="tg-code">@BotFather</code> 傳送 <code class="tg-code">/revoke</code> 立即換發新 Token（Chat ID 不受影響）。</li>
+              <li><strong>圖片傳送規格</strong>：單張超過約 9.5 MB 會自動改傳縮圖；多圖超過 10 張會自動分批以相簿送出。</li>
+              <li><strong>常見錯誤</strong>：<code class="tg-code">Unauthorized</code> 請重新核對 Token 是否複製完整；<code class="tg-code">chat not found</code> 請確認已執行步驟 2 並核對 Chat ID；無法連線請檢查目前網路是否封鎖 <code class="tg-code">api.telegram.org</code>。</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+
+      <div id="tgSettingsFooter" class="modal-footer import-footer">
         <div class="composer-tools">
           <button id="tgTestBtn" type="button" class="btn btn-secondary">測試連線</button>
           <button id="tgClearBtn" type="button" class="btn btn-danger-ghost">清除設定</button>
@@ -406,6 +520,13 @@
           <button id="tgCancelBtn" type="button" class="btn btn-ghost">取消</button>
           <button id="tgSaveBtn" type="button" class="btn btn-primary" data-testid="tg-save-btn">儲存設定</button>
         </div>
+      </div>
+
+      <div id="tgGuideFooter" class="modal-footer import-footer hidden">
+        <button id="tgBackToSettingsBtn" type="button" class="btn btn-primary" data-testid="tg-back-to-settings-btn">
+          ← 回到連線設定填寫
+        </button>
+        <button id="tgGuideCloseBtn" type="button" class="btn btn-ghost">關閉</button>
       </div>
     </div>
   </div>

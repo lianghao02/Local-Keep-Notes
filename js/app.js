@@ -2211,15 +2211,73 @@
   /* ------------------------------------------------------------------------
      Telegram 設定彈窗與單張便箋圖文轉傳
      ------------------------------------------------------------------------ */
+  function setTelegramModalTab(tabName) {
+    const isGuide = tabName === 'guide';
+    const settingsTab = $('tgTabSettings');
+    const guideTab = $('tgTabGuide');
+    const settingsPanel = $('tgPanelSettings');
+    const guidePanel = $('tgPanelGuide');
+    const settingsFooter = $('tgSettingsFooter');
+    const guideFooter = $('tgGuideFooter');
+    const modalBody = $('tgModalBody');
+
+    if (settingsTab && guideTab) {
+      settingsTab.classList.toggle('is-active', !isGuide);
+      settingsTab.setAttribute('aria-selected', String(!isGuide));
+      guideTab.classList.toggle('is-active', isGuide);
+      guideTab.setAttribute('aria-selected', String(isGuide));
+    }
+    if (settingsPanel) settingsPanel.classList.toggle('hidden', isGuide);
+    if (guidePanel) guidePanel.classList.toggle('hidden', !isGuide);
+    if (settingsFooter) settingsFooter.classList.toggle('hidden', isGuide);
+    if (guideFooter) guideFooter.classList.toggle('hidden', !isGuide);
+    if (modalBody) modalBody.scrollTop = 0;
+  }
+
+  function clearDetectedChats() {
+    const wrap = $('tgDetectedChats');
+    if (!wrap) return;
+    wrap.textContent = '';
+    wrap.classList.add('hidden');
+  }
+
+  function renderDetectedChats(chats, selectedId) {
+    const wrap = $('tgDetectedChats');
+    if (!wrap) return;
+    wrap.textContent = '';
+    if (!Array.isArray(chats) || chats.length <= 1) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    for (const chat of chats) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'tg-chat-chip' + (chat.id === selectedId ? ' is-selected' : '');
+      btn.setAttribute('data-chat-id', chat.id);
+      btn.textContent = chat.label + '（' + chat.id + '）';
+      btn.addEventListener('click', () => {
+        $('tgChatIdInput').value = chat.id;
+        renderDetectedChats(chats, chat.id);
+        const msg = $('tgStatusMsg');
+        msg.textContent = '已選取目標對話：' + chat.label + '（' + chat.id + '）';
+        msg.className = 'tg-status-msg is-ok';
+      });
+      wrap.appendChild(btn);
+    }
+    wrap.classList.remove('hidden');
+  }
+
   function openTelegramModal(pendingNoteId) {
     state.pendingTelegramNoteId = pendingNoteId || null;
     const s = TELEGRAM.getSettings();
     $('tgBotTokenInput').value = s.botToken || '';
     $('tgChatIdInput').value = s.chatId || '';
     $('tgRememberInput').checked = Boolean(s.remember);
+    clearDetectedChats();
     const msg = $('tgStatusMsg');
     msg.textContent = pendingNoteId ? '填妥 Bot Token 與 Chat ID 並儲存，即可立刻傳送該則便箋。' : '';
     msg.className = 'tg-status-msg';
+    setTelegramModalTab('settings');
     $('telegramModal').classList.remove('hidden');
     document.body.classList.add('modal-open');
     $('tgBotTokenInput').focus();
@@ -2230,6 +2288,31 @@
     state.pendingTelegramNoteId = null;
     if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
       document.body.classList.remove('modal-open');
+    }
+  }
+
+  async function handleTelegramDetectChatId() {
+    const msg = $('tgStatusMsg');
+    const btn = $('tgDetectChatIdBtn');
+    const token = $('tgBotTokenInput').value.trim();
+    clearDetectedChats();
+    msg.textContent = '正在查詢最近對話紀錄…';
+    msg.className = 'tg-status-msg';
+    if (btn) btn.disabled = true;
+    try {
+      const chats = await TELEGRAM.detectChatIds({ botToken: token });
+      const first = chats[0];
+      $('tgChatIdInput').value = first.id;
+      renderDetectedChats(chats, first.id);
+      msg.textContent = chats.length === 1
+        ? '已自動填入 Chat ID：' + first.id + '（' + first.label + '）'
+        : '偵測到 ' + chats.length + ' 個對話，已填入最新一筆（可點下方項目切換）：' + first.label;
+      msg.className = 'tg-status-msg is-ok';
+    } catch (err) {
+      msg.textContent = err && err.message ? err.message : '自動抓取 Chat ID 失敗';
+      msg.className = 'tg-status-msg is-error';
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -2275,6 +2358,7 @@
     $('tgBotTokenInput').value = '';
     $('tgChatIdInput').value = '';
     $('tgRememberInput').checked = false;
+    clearDetectedChats();
     const msg = $('tgStatusMsg');
     msg.textContent = '已清除本機儲存的 Telegram 憑證。';
     msg.className = 'tg-status-msg is-ok';
@@ -2669,6 +2753,26 @@
     $('telegramSettingsBtn').addEventListener('click', () => openTelegramModal(null));
     $('tgCloseBtn').addEventListener('click', closeTelegramModal);
     $('tgCancelBtn').addEventListener('click', closeTelegramModal);
+    $('tgGuideCloseBtn').addEventListener('click', closeTelegramModal);
+    $('tgTabSettings').addEventListener('click', () => setTelegramModalTab('settings'));
+    $('tgTabGuide').addEventListener('click', () => setTelegramModalTab('guide'));
+    $('tgOpenGuideInlineBtn').addEventListener('click', () => setTelegramModalTab('guide'));
+    $('tgBackToSettingsBtn').addEventListener('click', () => {
+      setTelegramModalTab('settings');
+      if (!$('tgBotTokenInput').value.trim()) {
+        $('tgBotTokenInput').focus();
+      } else {
+        $('tgChatIdInput').focus();
+      }
+    });
+    $('tgTabList').addEventListener('keydown', (event) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const nextIsGuide = document.activeElement === $('tgTabSettings');
+      setTelegramModalTab(nextIsGuide ? 'guide' : 'settings');
+      (nextIsGuide ? $('tgTabGuide') : $('tgTabSettings')).focus();
+    });
+    $('tgDetectChatIdBtn').addEventListener('click', handleTelegramDetectChatId);
     $('tgTestBtn').addEventListener('click', handleTelegramTest);
     $('tgSaveBtn').addEventListener('click', handleTelegramSave);
     $('tgClearBtn').addEventListener('click', handleTelegramClear);
