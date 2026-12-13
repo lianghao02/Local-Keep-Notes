@@ -1000,7 +1000,8 @@ body.is-dragging-note .composer-dock .composer-card {
   text-decoration-thickness: 1.5px;
   text-underline-offset: 2px;
   font-weight: 700;
-  word-break: break-all;
+  word-break: normal;
+  overflow-wrap: anywhere;
 }
 
 .note-link:hover {
@@ -1096,40 +1097,86 @@ body.is-dragging-note .composer-dock .composer-card {
   background: var(--series-gold);
 }
 
-/* 卡片底部常駐操作列（絕不藏在 Hover 裡） */
+/* 卡片底部常駐操作列（上排單行時間與摘要徽章；下排 4 顆常駐操作鈕單行橫排不折字） */
 .card-footer {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 10px 9px;
   border-top: 1px solid rgba(30, 41, 59, 0.14);
   background: rgba(255, 255, 255, 0.32);
 }
 
+.card-footer-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
 .card-time {
-  font-size: 0.78rem;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.77rem;
   color: var(--series-muted);
   font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.card-summary-badges {
+  display: none;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.card-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--series-radius-pill);
+  border: 1px solid rgba(30, 41, 59, 0.25);
+  background: rgba(255, 255, 255, 0.8);
+  color: var(--series-ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.card-meta-badge-editing {
+  background: var(--series-accent);
+  border-color: var(--series-accent-deep);
+  color: var(--series-on-accent);
 }
 
 .card-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 5px;
+  flex-wrap: nowrap;
+  width: 100%;
+  min-width: 0;
 }
 
 .card-act-btn {
-  min-width: 34px;
-  min-height: 32px;
-  padding: 3px 9px;
+  min-width: 0;
+  min-height: 31px;
+  padding: 3px 8px;
   border-radius: var(--series-radius-sm);
   border: 1.5px solid var(--series-border-strong);
   background: rgba(255, 255, 255, 0.88);
   color: var(--series-ink);
   font-family: inherit;
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
 }
 
@@ -1297,6 +1344,10 @@ body.is-dragging-note .composer-dock .composer-card {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.editor-close-label {
+  display: none;
 }
 
 .modal-body {
@@ -1672,6 +1723,12 @@ body.is-dragging-note .composer-dock .composer-card {
   flex-direction: column;
   gap: 8px;
   max-width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+body.is-editing-note .toast-container {
+  top: max(76px, calc(env(safe-area-inset-top) + 68px));
+  bottom: auto;
 }
 
 .toast {
@@ -1687,6 +1744,7 @@ body.is-dragging-note .composer-dock .composer-card {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  pointer-events: auto;
 }
 
 .toast-undo-btn {
@@ -1719,8 +1777,280 @@ body.is-dragging-note .composer-dock .composer-card {
 }
 
 /* ==========================================================================
-   響應式適配（768px 手機斷點）
+   動態分割檢視（桌面 >=960px：左 1/3 緊湊摘要列表 ＋ 右 2/3 主編輯畫布）
    ========================================================================== */
+@media (min-width: 960px) {
+  body.is-editing-note {
+    height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  body.is-editing-note .topbar {
+    flex-shrink: 0;
+  }
+
+  body.is-editing-note .composer-dock {
+    display: none;
+  }
+
+  body.is-editing-note .workspace {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    padding: 14px 16px 16px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+    gap: 16px;
+    align-items: stretch;
+  }
+
+  body.is-editing-note .workspace-board-pane {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow-y: auto;
+    padding-right: 4px;
+    scrollbar-gutter: stable;
+  }
+
+  body.is-editing-note .filter-bar {
+    margin-bottom: 12px;
+  }
+
+  body.is-editing-note .filter-row {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  body.is-editing-note .filter-chip {
+    font-size: 0.78rem;
+    min-height: 30px;
+    padding: 3px 9px;
+    white-space: nowrap;
+  }
+
+  body.is-editing-note .note-count-summary {
+    font-size: 0.78rem;
+  }
+
+  body.is-editing-note .notes-section {
+    margin-bottom: 14px;
+  }
+
+  body.is-editing-note .section-label {
+    font-size: 0.82rem;
+    margin: 0 0 8px 2px;
+  }
+
+  body.is-editing-note .section-label-hint {
+    display: none;
+  }
+
+  body.is-editing-note .notes-grid {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  body.is-editing-note .note-card {
+    border-radius: var(--series-radius-md);
+    box-shadow: var(--series-shadow-chip);
+    cursor: pointer;
+  }
+
+  body.is-editing-note .note-card:hover {
+    transform: translateY(-1px);
+  }
+
+  body.is-editing-note .note-card.is-editing {
+    border-color: var(--series-accent);
+    box-shadow: 0 0 0 2px var(--series-accent), var(--series-shadow-control);
+  }
+
+  body.is-editing-note .note-card .card-thumbs,
+  body.is-editing-note .note-card .card-tags {
+    display: none;
+  }
+
+  body.is-editing-note .note-card:not(.is-trashed) .card-actions {
+    display: none;
+  }
+
+  body.is-editing-note .note-card:not(.is-trashed) .note-link,
+  body.is-editing-note .note-card:not(.is-trashed) .card-check-row {
+    pointer-events: none;
+  }
+
+  body.is-editing-note .card-content-area {
+    padding: 10px 12px 6px;
+    gap: 4px;
+  }
+
+  body.is-editing-note .card-title {
+    font-size: 0.94rem;
+    display: -webkit-box;
+    -webkit-line-clamp: 1;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  body.is-editing-note .card-body {
+    font-size: 0.84rem;
+    line-height: 1.45;
+    -webkit-line-clamp: 2;
+  }
+
+  body.is-editing-note .card-checklist {
+    gap: 3px;
+  }
+
+  body.is-editing-note .card-check-row {
+    font-size: 0.83rem;
+    line-height: 1.35;
+    align-items: center;
+  }
+
+  body.is-editing-note .card-check-row:nth-child(n+3) {
+    display: none;
+  }
+
+  body.is-editing-note .card-check-box {
+    width: 14px;
+    height: 14px;
+    margin-top: 0;
+  }
+
+  body.is-editing-note .card-check-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  body.is-editing-note .card-check-more {
+    display: none;
+  }
+
+  body.is-editing-note .card-footer {
+    padding: 6px 12px;
+    gap: 6px;
+  }
+
+  body.is-editing-note .card-summary-badges {
+    display: inline-flex;
+  }
+
+  body.is-editing-note .empty-state {
+    margin: 12px 0;
+  }
+
+  body.is-editing-note .empty-card {
+    padding: 18px 14px;
+  }
+
+  body.is-editing-note .editor-backdrop {
+    position: static;
+    inset: auto;
+    z-index: auto;
+    background: transparent;
+    padding: 0;
+    display: flex;
+    align-items: stretch;
+    justify-content: stretch;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+  }
+
+  body.is-editing-note .editor-dialog {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    min-height: 0;
+    box-shadow: var(--series-shadow-card);
+  }
+
+  body.is-editing-note .editor-dialog .modal-header {
+    flex-shrink: 0;
+    padding: 14px 18px 12px;
+  }
+
+  body.is-editing-note .editor-dialog .modal-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  body.is-editing-note .editor-dialog .editor-body-input {
+    flex: 1 0 auto;
+    min-height: 240px;
+    font-size: 1rem;
+    line-height: 1.7;
+    resize: none;
+    overflow-y: hidden;
+  }
+
+  body.is-editing-note .editor-dialog .draft-images {
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  body.is-editing-note .editor-dialog .checklist-wrap,
+  body.is-editing-note .editor-dialog .composer-tags-row,
+  body.is-editing-note .editor-dialog .tag-suggestions,
+  body.is-editing-note .editor-dialog .editor-meta-line,
+  body.is-editing-note .editor-dialog .editor-conflict-banner {
+    flex-shrink: 0;
+  }
+
+  body.is-editing-note .editor-dialog .modal-footer {
+    flex-shrink: 0;
+    padding: 12px 18px;
+  }
+
+  body.is-editing-note .editor-close-btn {
+    width: auto;
+    height: auto;
+    min-height: 36px;
+    padding: 4px 12px;
+    border-radius: var(--series-radius-pill);
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+
+  body.is-editing-note .editor-close-label {
+    display: inline;
+  }
+}
+
+/* ==========================================================================
+   響應式適配（<960px 滿版編輯抽屜；<768px 手機版面）
+   ========================================================================== */
+@media (max-width: 959px) {
+  body.is-editing-note .toast-container {
+    top: max(12px, env(safe-area-inset-top));
+    bottom: auto;
+  }
+
+  .editor-backdrop {
+    padding: 0;
+    align-items: flex-end;
+  }
+
+  .editor-dialog {
+    max-width: none;
+    max-height: 92dvh;
+    border-radius: var(--series-radius-sheet) var(--series-radius-sheet) 0 0;
+    border-bottom: none;
+  }
+}
+
 @media (max-width: 767px) {
   .topbar {
     padding: 10px 12px;
@@ -1754,6 +2084,14 @@ body.is-dragging-note .composer-dock .composer-card {
     padding: 8px 10px max(10px, env(safe-area-inset-bottom));
   }
 
+  .composer-card[data-expanded="false"] .composer-body-input {
+    height: auto;
+    min-height: 52px;
+    font-size: 0.9rem;
+    line-height: 1.4;
+    padding: 6px 2px;
+  }
+
   .composer-collapsed-row {
     flex-wrap: wrap;
   }
@@ -1766,6 +2104,16 @@ body.is-dragging-note .composer-dock .composer-card {
   .notes-grid {
     grid-template-columns: 1fr;
     gap: 12px;
+  }
+
+  .card-actions {
+    gap: 6px;
+  }
+
+  .card-act-btn {
+    min-height: 34px;
+    padding: 4px 8px;
+    font-size: 0.8rem;
   }
 
   .note-count-summary {

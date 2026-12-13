@@ -85,9 +85,13 @@
 
   const cardThumbPool = new IMAGES.ImageUrlPool();
   const draftThumbPool = new IMAGES.ImageUrlPool();
+  const splitMediaQuery = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(min-width: 960px)')
+    : null;
   let lightbox = null;
   let cardRenderSeq = 0;
   let editorOpenSeq = 0;
+  let lastFocusBeforeEditor = null;
 
   /* ------------------------------------------------------------------------
      輕量白話 Toast 通知（支援 5 秒復原動作按鈕）與安全網址渲染
@@ -96,6 +100,11 @@
     const opts = options && typeof options === 'object' ? options : {};
     const duration = Number(opts.durationMs) > 0 ? Number(opts.durationMs) : 3400;
     const container = $('toastContainer');
+    while (container.children.length >= 2) {
+      const oldest = container.firstElementChild;
+      if (!oldest) break;
+      oldest.remove();
+    }
     const div = document.createElement('div');
     div.className = 'toast' + (type ? ' toast-' + type : '');
 
@@ -244,6 +253,7 @@
       draft.mode = 'text';
       if (isEditor) {
         renderEditorDraftUI();
+        autoResizeEditorBody();
         scheduleEditorAutoSave(true);
       } else {
         renderComposerDraftUI();
@@ -845,13 +855,20 @@
 
   function buildNoteCardElement(note) {
     const isTrashed = DOMAIN.isNoteTrashed(note);
+    const isEditingThis = Boolean(isEditorOpen() && state.editor.noteId === note.id);
+    const splitActive = isSplitViewActive();
     const card = document.createElement('article');
-    card.className = 'note-card' + (isTrashed ? ' is-trashed' : '');
+    card.className = 'note-card' +
+      (isTrashed ? ' is-trashed' : '') +
+      (isEditingThis ? ' is-editing' : '');
     card.draggable = !isTrashed;
     card.setAttribute('data-note-id', note.id);
     card.setAttribute('data-note-pinned', String(Boolean(note.pinned)));
     card.setAttribute('data-note-color', note.color);
     card.setAttribute('data-testid', 'note-card');
+    if (isEditingThis) {
+      card.setAttribute('aria-current', 'true');
+    }
 
     // 縮圖網格（最多顯示 4 格，超過於第 4 格顯示 +N）
     if (Array.isArray(note.images) && note.images.length > 0) {
@@ -898,6 +915,11 @@
     if (!isTrashed) {
       contentArea.setAttribute('data-action', 'edit-note');
       contentArea.setAttribute('data-note-id', note.id);
+      if (splitActive) {
+        contentArea.tabIndex = 0;
+        contentArea.setAttribute('role', 'button');
+        contentArea.setAttribute('aria-label', '切換編輯便箋：' + (note.title || '無標題便箋'));
+      }
     }
 
     if (note.title) {
@@ -980,15 +1002,58 @@
       card.appendChild(tagsWrap);
     }
 
-    // 底部常駐操作列
+    // 底部常駐操作列（卡片牆：上排時間＋下排 4 鈕單行；分割側欄：單行時間與摘要徽章）
     const footer = document.createElement('div');
     footer.className = 'card-footer';
+
+    const metaRow = document.createElement('div');
+    metaRow.className = 'card-footer-meta';
 
     const timeEl = document.createElement('span');
     timeEl.className = 'card-time';
     timeEl.textContent = isTrashed
       ? '刪除於 ' + DOMAIN.formatTimestamp(note.deletedAt)
       : DOMAIN.formatTimestamp(note.updatedAt);
+    metaRow.appendChild(timeEl);
+
+    const badges = document.createElement('div');
+    badges.className = 'card-summary-badges';
+
+    if (note.pinned && !isTrashed) {
+      const pinBadge = document.createElement('span');
+      pinBadge.className = 'card-meta-badge';
+      pinBadge.textContent = '📌';
+      pinBadge.title = '已釘選';
+      badges.appendChild(pinBadge);
+    }
+
+    if (activeChecklist.length > 0) {
+      const doneCount = activeChecklist.filter((item) => item.done).length;
+      const checkBadge = document.createElement('span');
+      checkBadge.className = 'card-meta-badge';
+      checkBadge.textContent = '☑ ' + doneCount + '/' + activeChecklist.length;
+      checkBadge.title = '待辦清單進度';
+      badges.appendChild(checkBadge);
+    }
+
+    if (Array.isArray(note.images) && note.images.length > 0) {
+      const imgBadge = document.createElement('span');
+      imgBadge.className = 'card-meta-badge';
+      imgBadge.setAttribute('data-testid', 'card-summary-img-badge');
+      imgBadge.textContent = '🖼 ' + note.images.length;
+      imgBadge.title = '含 ' + note.images.length + ' 張圖片';
+      badges.appendChild(imgBadge);
+    }
+
+    if (isEditingThis) {
+      const editingBadge = document.createElement('span');
+      editingBadge.className = 'card-meta-badge card-meta-badge-editing';
+      editingBadge.setAttribute('data-testid', 'card-editing-badge');
+      editingBadge.textContent = '編輯中';
+      badges.appendChild(editingBadge);
+    }
+
+    metaRow.appendChild(badges);
 
     const actions = document.createElement('div');
     actions.className = 'card-actions';
@@ -1052,7 +1117,7 @@
       actions.appendChild(deleteBtn);
     }
 
-    footer.appendChild(timeEl);
+    footer.appendChild(metaRow);
     footer.appendChild(actions);
     card.appendChild(footer);
 
@@ -1170,11 +1235,16 @@
     const pinned = isTrashView ? [] : filtered.filter((n) => n.pinned);
     const others = isTrashView ? filtered : filtered.filter((n) => !n.pinned);
 
+    const boardPane = $('workspaceBoardPane');
+    const prevScrollTop = boardPane ? boardPane.scrollTop : 0;
+
     const pinnedSection = $('pinnedSection');
     const otherSection = $('otherSection');
     const pinnedGrid = $('pinnedGrid');
     const otherGrid = $('otherGrid');
     const otherHeading = $('otherHeading');
+    const otherHeadingText = $('otherHeadingText');
+    const otherHeadingHint = $('otherHeadingHint');
     const emptyState = $('emptyState');
 
     pinnedGrid.textContent = '';
@@ -1220,7 +1290,12 @@
 
     if (others.length > 0) {
       otherSection.classList.remove('hidden');
-      otherHeading.textContent = isTrashView ? '🗑 垃圾桶' : '其他便箋（拖曳便箋可調整順序）';
+      if (otherHeadingText) {
+        otherHeadingText.textContent = isTrashView ? '🗑 垃圾桶' : '其他便箋';
+      }
+      if (otherHeadingHint) {
+        otherHeadingHint.classList.toggle('hidden', isTrashView);
+      }
       otherHeading.classList.toggle('hidden', !isTrashView && pinned.length === 0);
       const frag = document.createDocumentFragment();
       for (const note of others) frag.appendChild(buildNoteCardElement(note));
@@ -1229,14 +1304,42 @@
       otherSection.classList.add('hidden');
     }
 
+    if (boardPane) {
+      boardPane.scrollTop = prevScrollTop;
+    }
+
     hydrateVisibleCardThumbs(filtered, seq);
   }
 
   /* ------------------------------------------------------------------------
-     編輯彈窗（Editor Modal）
+     編輯彈窗／桌面分割檢視（Editor Modal / Split View）
      ------------------------------------------------------------------------ */
   function isEditorOpen() {
     return !$('editorModal').classList.contains('hidden');
+  }
+
+  function isSplitViewActive() {
+    if (!isEditorOpen()) return false;
+    return splitMediaQuery ? splitMediaQuery.matches : window.innerWidth >= 960;
+  }
+
+  function syncEditorAccessibilityAttributes() {
+    const modal = $('editorModal');
+    if (!modal) return;
+    if (isSplitViewActive()) {
+      modal.setAttribute('role', 'region');
+      modal.setAttribute('aria-modal', 'false');
+    } else {
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+    }
+  }
+
+  function autoResizeEditorBody() {
+    const el = $('editorBodyInput');
+    if (!el || el.classList.contains('hidden') || !isEditorOpen()) return;
+    el.style.height = 'auto';
+    el.style.height = el.scrollHeight + 'px';
   }
 
   function clearEditorConflict() {
@@ -1271,22 +1374,59 @@
     setRetryButtonVisible('editorRetrySaveBtn', false);
     setAutoSaveStatus('editorAutoSaveStatus', '偵測到其他分頁變更，請選擇處理方式', 'error');
     if (banner) banner.classList.remove('hidden');
+    const modalBody = document.querySelector('#editorDialog .modal-body');
+    if (modalBody) modalBody.scrollTop = 0;
   }
 
-  async function openEditor(noteId) {
+  async function openEditor(noteId, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    if (!noteId) return false;
+
+    const alreadyEditingThis = isEditorOpen() && state.editor.noteId === noteId;
+    if (alreadyEditingThis && !opts.forceReload) {
+      if (state.editor.mode === 'text') {
+        $('editorBodyInput').focus();
+      } else {
+        $('editorTitleInput').focus();
+      }
+      return true;
+    }
+
     const seq = ++editorOpenSeq;
+    const wasOpen = isEditorOpen();
+    if (!wasOpen) {
+      lastFocusBeforeEditor = document.activeElement;
+    }
+
+    // 桌面分割檢視點擊左側切換便箋時，先完成待處理圖片與存檔／衝突檢查；失敗或衝突即中止切換
+    if (wasOpen && state.editor.noteId && !opts.skipFlush) {
+      await waitForPendingImages('editor');
+      if (seq !== editorOpenSeq) return false;
+      const flushRes = await flushEditorAutoSave(true);
+      if (seq !== editorOpenSeq) return false;
+      if (!flushRes || !flushRes.ok) {
+        if (flushRes && flushRes.reason === 'conflict') {
+          showToast('目前便箋有版本衝突尚未處理，已保留編輯內容', 'error');
+        } else if (flushRes && flushRes.reason === 'empty') {
+          showToast('目前便箋內容為空，請輸入內容或移至垃圾桶後再切換', 'error');
+        } else {
+          showToast('目前便箋儲存失敗，已保留編輯內容，請點重試', 'error');
+        }
+        return false;
+      }
+    }
 
     // 若正在編輯的正是底部草稿便箋，先把底部草稿定案收合避免雙邊寫同一筆
     if (state.composer.draftNoteId === noteId) {
       const finished = await finishComposerNote();
-      if (!finished || seq !== editorOpenSeq) return;
+      if (!finished || seq !== editorOpenSeq) return false;
     }
 
     const note = await state.db.getNote(noteId);
-    if (seq !== editorOpenSeq) return;
+    if (seq !== editorOpenSeq) return false;
     if (!note || DOMAIN.isNoteTrashed(note)) {
       await reloadNotesAndRender();
-      return;
+      return false;
     }
 
     draftThumbPool.revokeByPrefix('editor:');
@@ -1340,10 +1480,22 @@
     renderEditorDraftUI();
 
     $('editorModal').classList.remove('hidden');
-    document.body.classList.add('modal-open');
+    document.body.classList.add('is-editing-note', 'modal-open');
+    syncEditorAccessibilityAttributes();
+    renderNotesBoard();
+    autoResizeEditorBody();
+
+    const activeCard = document.querySelector('#workspaceBoardPane .note-card.is-editing');
+    if (activeCard && isSplitViewActive()) {
+      activeCard.scrollIntoView({ block: 'nearest' });
+    }
+
     if (state.editor.mode === 'text') {
       $('editorBodyInput').focus();
+    } else {
+      $('editorTitleInput').focus();
     }
+    return true;
   }
 
   function renderEditorDraftUI(focusCheckIndex) {
@@ -1412,11 +1564,16 @@
 
   function closeEditor() {
     if (!isEditorOpen()) return;
+    editorOpenSeq += 1;
+    const closedNoteId = state.editor.noteId;
     if (state.editor.autoSaveTimer) {
       clearTimeout(state.editor.autoSaveTimer);
       state.editor.autoSaveTimer = null;
     }
     $('editorModal').classList.add('hidden');
+    $('editorBodyInput').style.height = '';
+    document.body.classList.remove('is-editing-note');
+    syncEditorAccessibilityAttributes();
     draftThumbPool.revokeByPrefix('editor:');
     clearEditorConflict();
     setRetryButtonVisible('editorRetrySaveBtn', false);
@@ -1434,6 +1591,20 @@
     state.editor.baseSnapshot = '';
     if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
       document.body.classList.remove('modal-open');
+    }
+    renderNotesBoard();
+
+    const prevFocus = lastFocusBeforeEditor;
+    lastFocusBeforeEditor = null;
+    if (prevFocus && document.contains(prevFocus) && typeof prevFocus.focus === 'function') {
+      prevFocus.focus();
+    } else if (closedNoteId) {
+      const cardBtn = document.querySelector(
+        '.note-card[data-note-id="' + closedNoteId + '"] [data-action="edit-note"]'
+      );
+      if (cardBtn && typeof cardBtn.focus === 'function') {
+        cardBtn.focus();
+      }
     }
   }
 
@@ -1716,7 +1887,7 @@
       return;
     }
     await reloadNotesAndRender();
-    await openEditor(noteId);
+    await openEditor(noteId, { skipFlush: true, forceReload: true });
     showToast('已載入最新版本');
   }
 
@@ -2219,6 +2390,32 @@
       cardThumbPool.revokeAll();
       await reloadNotesAndRender();
 
+      if (isEditorOpen() && state.editor.noteId) {
+        const freshOpenNote = state.notes.find((n) => n.id === state.editor.noteId);
+        if (!freshOpenNote || DOMAIN.isNoteTrashed(freshOpenNote)) {
+          closeEditor();
+        } else if (freshOpenNote.updatedAt !== state.editor.baseUpdatedAt) {
+          const isChecklist = state.editor.mode === 'checklist';
+          const curSnapshot = serializeNoteContentSnapshot({
+            title: $('editorTitleInput').value,
+            body: isChecklist ? '' : $('editorBodyInput').value,
+            mode: state.editor.mode,
+            checklist: isChecklist ? state.editor.checklist : [],
+            color: state.editor.color,
+            pinned: state.editor.pinned,
+            tags: state.editor.tags,
+            images: state.editor.images.map((item) => item.meta)
+          });
+          const hasLocalUnsaved =
+            curSnapshot !== state.editor.baseSnapshot ||
+            state.editor.images.some((item) => !item.savedInDb) ||
+            state.editor.removedImageIds.length > 0;
+          if (!hasLocalUnsaved) {
+            await openEditor(freshOpenNote.id, { skipFlush: true, forceReload: true });
+          }
+        }
+      }
+
       const retryRefIds = result.failedReferencedImageIds || [];
       const retryRepairIds = result.failedRepairImageIds || [];
       const retryTotal = retryRefIds.length + retryRepairIds.length;
@@ -2437,6 +2634,18 @@
 
     // 卡片牆事件委派（已釘選與其他區塊共用）
     const onGridClick = (event) => {
+      // 桌面分割檢視下，點擊左側任一未進垃圾桶摘要卡片即切換編輯該便箋（整合儲存與衝突防護）
+      if (isSplitViewActive()) {
+        const card = event.target.closest('.note-card');
+        if (card && !card.classList.contains('is-trashed')) {
+          const cardNoteId = card.getAttribute('data-note-id');
+          if (cardNoteId) {
+            openEditor(cardNoteId);
+          }
+          return;
+        }
+      }
+
       // 點擊便箋內網址或核取方塊列時，交由原生超連結／change 事件處理，不誤開編輯彈窗
       if (event.target.closest('a.note-link')) return;
       if (event.target.closest('.card-check-row')) return;
@@ -2481,8 +2690,20 @@
       toggleCheckItemOnCard(noteId, checkId, cb.checked);
     };
 
+    const onGridKeydown = (event) => {
+      if (!isSplitViewActive()) return;
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const contentArea = event.target.closest('.card-content-area[data-action="edit-note"]');
+      if (!contentArea) return;
+      event.preventDefault();
+      const noteId = contentArea.getAttribute('data-note-id');
+      if (noteId) openEditor(noteId);
+    };
+
     $('pinnedGrid').addEventListener('click', onGridClick);
     $('otherGrid').addEventListener('click', onGridClick);
+    $('pinnedGrid').addEventListener('keydown', onGridKeydown);
+    $('otherGrid').addEventListener('keydown', onGridKeydown);
     $('pinnedGrid').addEventListener('change', onGridChange);
     $('otherGrid').addEventListener('change', onGridChange);
 
@@ -2495,6 +2716,10 @@
 
     const bindGridReorder = (gridEl) => {
       gridEl.addEventListener('dragstart', (event) => {
+        if (isSplitViewActive()) {
+          event.preventDefault();
+          return;
+        }
         const card = event.target.closest('.note-card');
         if (!card) return;
         const noteId = card.getAttribute('data-note-id');
@@ -2575,22 +2800,29 @@
     // 編輯彈窗控制（支援自動儲存與關閉前強制落盤）
     const editorTitleEl = $('editorTitleInput');
     const editorBodyEl = $('editorBodyInput');
-    const onEditorTextInput = () => scheduleEditorAutoSave(false);
+    const onEditorTextInput = () => {
+      autoResizeEditorBody();
+      scheduleEditorAutoSave(false);
+    };
     editorTitleEl.addEventListener('compositionstart', () => { state.editor.isComposing = true; });
     editorTitleEl.addEventListener('compositionend', () => { state.editor.isComposing = false; scheduleEditorAutoSave(false); });
     editorBodyEl.addEventListener('compositionstart', () => { state.editor.isComposing = true; });
-    editorBodyEl.addEventListener('compositionend', () => { state.editor.isComposing = false; scheduleEditorAutoSave(false); });
-    editorTitleEl.addEventListener('input', onEditorTextInput);
+    editorBodyEl.addEventListener('compositionend', () => {
+      state.editor.isComposing = false;
+      autoResizeEditorBody();
+      scheduleEditorAutoSave(false);
+    });
+    editorTitleEl.addEventListener('input', () => scheduleEditorAutoSave(false));
     editorBodyEl.addEventListener('input', onEditorTextInput);
 
     $('editorCloseBtn').addEventListener('click', closeEditorWithFlush);
-    // 僅在「按下與放開皆於背景遮罩上」才關閉，避免反白拖曳文字滑出彈窗外時誤關
+    // 僅在「按下與放開皆於背景遮罩上」才關閉（僅窄螢幕彈窗模式有效），避免反白拖曳文字滑出誤關
     let editorBackdropDown = false;
     $('editorModal').addEventListener('pointerdown', (event) => {
-      editorBackdropDown = event.target === $('editorModal');
+      editorBackdropDown = !isSplitViewActive() && event.target === $('editorModal');
     });
     $('editorModal').addEventListener('click', (event) => {
-      const shouldClose = editorBackdropDown && event.target === $('editorModal');
+      const shouldClose = editorBackdropDown && !isSplitViewActive() && event.target === $('editorModal');
       editorBackdropDown = false;
       if (shouldClose) closeEditorWithFlush();
     });
@@ -2736,7 +2968,7 @@
         return;
       }
 
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.isComposing) {
         if (!$('telegramModal').classList.contains('hidden')) {
           closeTelegramModal();
         } else if (!$('importModal').classList.contains('hidden')) {
@@ -2746,6 +2978,26 @@
         } else if (state.composer.expanded) {
           finishComposerNote();
         }
+      }
+    });
+
+    if (splitMediaQuery) {
+      const handleViewportSplitChange = () => {
+        if (!isEditorOpen()) return;
+        syncEditorAccessibilityAttributes();
+        renderNotesBoard();
+        autoResizeEditorBody();
+      };
+      if (typeof splitMediaQuery.addEventListener === 'function') {
+        splitMediaQuery.addEventListener('change', handleViewportSplitChange);
+      } else if (typeof splitMediaQuery.addListener === 'function') {
+        splitMediaQuery.addListener(handleViewportSplitChange);
+      }
+    }
+
+    window.addEventListener('resize', () => {
+      if (isEditorOpen()) {
+        autoResizeEditorBody();
       }
     });
 
