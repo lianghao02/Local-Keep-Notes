@@ -1459,11 +1459,106 @@
     }
   }
 
-  function autoResizeEditorBody() {
+  let editorBodyLastLength = 0;
+
+  function measureTextareaCaretOffset(el, index) {
+    const mirror = document.createElement('div');
+    const style = getComputedStyle(el);
+    mirror.className = 'search-measure';
+    for (const prop of [
+      'boxSizing', 'width', 'fontFamily', 'fontSize', 'fontWeight', 'fontStyle',
+      'lineHeight', 'padding', 'letterSpacing', 'wordBreak', 'overflowWrap', 'tabSize'
+    ]) {
+      mirror.style[prop] = style[prop];
+    }
+    const safeIndex = Math.max(0, Math.min(index, el.value.length));
+    const marker = document.createElement('span');
+    const ch = el.value[safeIndex];
+    const hasInlineChar = Boolean(ch && ch !== '\n');
+    marker.textContent = hasInlineChar ? ch : '\u200b';
+    mirror.append(
+      el.value.slice(0, safeIndex),
+      marker,
+      hasInlineChar ? el.value.slice(safeIndex + 1) : el.value.slice(safeIndex)
+    );
+    document.body.appendChild(mirror);
+    try {
+      const top = marker.offsetTop;
+      const height = marker.offsetHeight || parseFloat(style.lineHeight) || 24;
+      return { top, bottom: top + height };
+    } finally {
+      mirror.remove();
+    }
+  }
+
+  function ensureEditorCaretVisible(el, pane) {
+    if (!el || !pane || document.activeElement !== el) return;
+    if (pane.scrollHeight <= pane.clientHeight) return;
+
+    const paneRect = pane.getBoundingClientRect();
+    const elRect = el.getBoundingClientRect();
+    const caretIndex = typeof el.selectionEnd === 'number' ? el.selectionEnd : el.value.length;
+    const offset = measureTextareaCaretOffset(el, caretIndex);
+    const caretTopInPane = elRect.top - paneRect.top + offset.top;
+    const caretBottomInPane = elRect.top - paneRect.top + offset.bottom;
+
+    const bottomMargin = 20;
+    const topMargin = 14;
+    if (caretBottomInPane > pane.clientHeight - bottomMargin) {
+      pane.scrollTop += caretBottomInPane - (pane.clientHeight - bottomMargin);
+    } else if (caretTopInPane < topMargin) {
+      pane.scrollTop -= topMargin - caretTopInPane;
+    }
+  }
+
+  function autoResizeEditorBody(options) {
     const el = $('editorBodyInput');
     if (!el || el.classList.contains('hidden') || !isEditorOpen()) return;
-    el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
+
+    const opts = options && typeof options === 'object' ? options : {};
+    const allowShrink = opts.allowShrink !== false;
+    const followCaret = Boolean(opts.followCaret);
+    const pane = $('editorDialog')?.querySelector('.modal-body');
+    const prevScrollTop = pane ? pane.scrollTop : 0;
+    const prevWindowScrollY = window.scrollY;
+    const prevHeight = el.getBoundingClientRect().height;
+    let nextHeight = prevHeight;
+
+    if (!allowShrink) {
+      // 純輸入與組字期間只做增長、不縮回 height:auto，避免外層捲軸被瀏覽器強行往上推
+      if (el.scrollHeight > el.clientHeight) {
+        nextHeight = el.scrollHeight;
+        el.style.height = nextHeight + 'px';
+      }
+    } else {
+      el.style.height = 'auto';
+      nextHeight = el.scrollHeight;
+      el.style.height = nextHeight + 'px';
+      // 若 height:auto 瞬間讓外層捲軸消失而加寬輸入欄，設回高度後捲軸重現會重新折行，須補校一次真實高度
+      if (el.scrollHeight > el.clientHeight) {
+        nextHeight = el.scrollHeight;
+        el.style.height = nextHeight + 'px';
+      }
+    }
+
+    editorBodyLastLength = el.value.length;
+
+    if (pane && pane.scrollTop !== prevScrollTop) {
+      pane.scrollTop = prevScrollTop;
+    }
+    if (window.scrollY !== prevWindowScrollY) {
+      window.scrollTo(window.scrollX, prevWindowScrollY);
+    }
+
+    if (followCaret && pane) {
+      const grew = nextHeight > prevHeight + 1;
+      const atEndAndNearBottom =
+        el.selectionEnd === el.value.length &&
+        (el.getBoundingClientRect().bottom - pane.getBoundingClientRect().top) > pane.clientHeight - 20;
+      if (grew || atEndAndNearBottom) {
+        ensureEditorCaretVisible(el, pane);
+      }
+    }
   }
 
   function clearEditorConflict() {
@@ -1726,6 +1821,7 @@
     }
     $('editorModal').classList.add('hidden');
     $('editorBodyInput').style.height = '';
+    editorBodyLastLength = 0;
     document.body.classList.remove('is-editing-note');
     syncEditorAccessibilityAttributes();
     draftThumbPool.revokeByPrefix('editor:');
@@ -3078,8 +3174,15 @@
     // 編輯彈窗控制（支援自動儲存與關閉前強制落盤）
     const editorTitleEl = $('editorTitleInput');
     const editorBodyEl = $('editorBodyInput');
-    const onEditorTextInput = () => {
-      autoResizeEditorBody();
+    const onEditorTextInput = (event) => {
+      const inputType = event && typeof event.inputType === 'string' ? event.inputType : '';
+      const isAdditiveInput =
+        inputType === 'insertText' ||
+        inputType === 'insertLineBreak' ||
+        inputType === 'insertParagraph' ||
+        inputType === 'insertCompositionText';
+      const allowShrink = !state.editor.isComposing && !(isAdditiveInput && editorBodyEl.value.length >= editorBodyLastLength);
+      autoResizeEditorBody({ allowShrink, followCaret: true });
       scheduleEditorAutoSave(false);
     };
     editorTitleEl.addEventListener('compositionstart', () => { state.editor.isComposing = true; });
@@ -3087,7 +3190,7 @@
     editorBodyEl.addEventListener('compositionstart', () => { state.editor.isComposing = true; });
     editorBodyEl.addEventListener('compositionend', () => {
       state.editor.isComposing = false;
-      autoResizeEditorBody();
+      autoResizeEditorBody({ allowShrink: true, followCaret: true });
       scheduleEditorAutoSave(false);
     });
     editorTitleEl.addEventListener('input', () => scheduleEditorAutoSave(false));

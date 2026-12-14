@@ -1694,8 +1694,14 @@ body.is-dragging-note .composer-dock .composer-card {
   flex: 1;
 }
 
+.editor-dialog .modal-body {
+  overflow-anchor: none;
+}
+
 .editor-body-input {
   min-height: 150px;
+  resize: none;
+  overflow-y: hidden;
 }
 
 .editor-meta-line {
