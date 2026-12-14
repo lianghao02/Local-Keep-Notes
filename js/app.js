@@ -10,6 +10,7 @@
   const DBClass = root.KeepNotesDB;
   const IMAGES = root.KeepNotesImages;
   const BACKUP = root.KeepNotesBackup;
+  const FOLDER_SYNC = root.KeepNotesFolderSync;
   const TELEGRAM = root.KeepNotesTelegram;
   const LightboxClass = root.KeepNotesLightbox;
 
@@ -82,7 +83,24 @@
     permDeleteConfirmId: null,
     permDeleteConfirmTimer: null,
     emptyTrashConfirmTimer: null,
-    emptyTrashConfirmSnapshot: null
+    emptyTrashConfirmSnapshot: null,
+    folderSync: {
+      supported: false,
+      unsupportedReason: '',
+      persistSupported: false,
+      persisted: false,
+      handle: null,
+      folderName: '',
+      preset: 'default',
+      status: 'unlinked', // 'unlinked' | 'needs_permission' | 'syncing' | 'synced' | 'error'
+      initialSynced: false,
+      lastSyncedAt: 0,
+      lastError: '',
+      bannerDismissed: false,
+      timer: null,
+      activePromise: null,
+      pendingWrite: false
+    }
   };
 
   const cardThumbPool = new IMAGES.ImageUrlPool();
@@ -333,11 +351,35 @@
       return;
     }
 
+    const fsState = state.folderSync;
+    if (fsState.status === 'syncing') {
+      badge.classList.add('status-warn');
+      badge.textContent = '同步硬碟中…';
+      badge.title = '正在將最新便箋寫入本機資料夾「' + (fsState.folderName || '') + '」。';
+      return;
+    }
+
+    if (fsState.status === 'error') {
+      badge.classList.add('status-danger');
+      badge.textContent = '硬碟同步異常';
+      badge.title = fsState.lastError || '本機資料夾寫入失敗，點選「本機資料夾」重新連結。';
+      return;
+    }
+
+    if (fsState.status === 'synced' && fsState.initialSynced) {
+      badge.classList.add('status-ok');
+      badge.textContent = '已同步硬碟';
+      badge.title =
+        '已同步至本機資料夾「' + (fsState.folderName || '') + '」' +
+        (fsState.lastSyncedAt ? '（' + DOMAIN.formatTimestamp(fsState.lastSyncedAt) + '）' : '');
+      return;
+    }
+
     const dirty = state.backupMeta.dirtyChanges || 0;
     if (dirty > 0 && state.notes.length > 0) {
       badge.classList.add('status-warn');
       badge.textContent = '本機已存・待備份';
-      badge.title = '所有變更已自動寫入本機瀏覽器資料庫，建議定期點「匯出備份」留存 ZIP 檔案。';
+      badge.title = '所有變更已自動寫入本機瀏覽器資料庫，建議連結本機資料夾或定期點「匯出備份」留存 ZIP 檔案。';
       return;
     }
 
@@ -347,7 +389,9 @@
       badge.title = '上次備份時間：' + DOMAIN.formatTimestamp(state.backupMeta.lastBackupAt);
     } else {
       badge.textContent = '本機已就緒';
-      badge.title = '所有便箋與圖片僅存放於這台裝置的瀏覽器本機資料庫。';
+      badge.title = fsState.persisted
+        ? '已啟用瀏覽器持久儲存保護；可另連結本機資料夾雙重備援。'
+        : '所有便箋與圖片僅存放於這台裝置的瀏覽器本機資料庫。';
     }
   }
 
@@ -1374,24 +1418,38 @@
       pinnedSection.classList.add('hidden');
       otherSection.classList.add('hidden');
       emptyState.classList.remove('hidden');
+      const emptyRestoreBtn = $('emptyFolderRestoreBtn');
       if (isTrashView && trashedTotal === 0) {
         $('emptyStateTitle').textContent = '垃圾桶目前是空的';
         $('emptyStateDesc').textContent = '刪除的便箋會先暫放在這裡，隨時可以復原。';
         $('clearFiltersBtn').classList.add('hidden');
+        if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
       } else if (isTrashView) {
         $('emptyStateTitle').textContent = '垃圾桶內找不到符合條件的便箋';
         $('emptyStateDesc').textContent =
           '垃圾桶目前共有 ' + trashedTotal + ' 則便箋，清除篩選條件後即可檢視全部。';
         $('clearFiltersBtn').classList.remove('hidden');
+        if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
       } else if (activeTotal === 0) {
         $('emptyStateTitle').textContent = '還沒有任何便箋';
         $('emptyStateDesc').textContent =
-          '在下方輸入文字、貼上截圖或選擇圖片，便箋就會自動儲存在這個瀏覽器。';
+          state.folderSync.supported
+            ? '在下方輸入文字或貼上截圖即可開始紀錄；若先前有連結本機資料夾，也可直接一鍵載回硬碟備份。'
+            : '在下方輸入文字、貼上截圖或選擇圖片，便箋就會自動儲存在這個瀏覽器。';
         $('clearFiltersBtn').classList.add('hidden');
+        if (emptyRestoreBtn) {
+          emptyRestoreBtn.classList.toggle('hidden', !state.folderSync.supported);
+          if (state.folderSync.status === 'needs_permission' && state.folderSync.folderName) {
+            emptyRestoreBtn.textContent = '🔄 恢復連結並載回「' + state.folderSync.folderName + '」';
+          } else {
+            emptyRestoreBtn.textContent = '📂 從本機資料夾載回／綁定';
+          }
+        }
       } else {
         $('emptyStateTitle').textContent = '找不到符合條件的便箋';
         $('emptyStateDesc').textContent = '試試看調整搜尋關鍵字、標籤或紙色篩選條件。';
         $('clearFiltersBtn').classList.remove('hidden');
+        if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
       }
       hydrateVisibleCardThumbs([], seq);
       return;
@@ -2798,15 +2856,427 @@
   }
 
   /* ------------------------------------------------------------------------
+     本機資料夾自動同步（支援預設「文件」與自選路徑雙模式）
+     ------------------------------------------------------------------------ */
+  function setFolderSyncStatusMsg(text, tone) {
+    const el = $('folderSyncStatusMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'tg-status-msg' + (tone === 'ok' ? ' is-ok' : tone === 'error' ? ' is-error' : '');
+  }
+
+  function renderFolderSyncUI() {
+    const fs = state.folderSync;
+    const topBtn = $('folderSyncBtn');
+    const banner = $('folderSyncBanner');
+    const bannerText = $('folderSyncBannerText');
+
+    if (topBtn) {
+      topBtn.classList.remove('is-synced', 'is-needs-permission', 'is-error');
+      if (!fs.supported) {
+        topBtn.textContent = '📂 本機資料夾';
+        topBtn.title = fs.unsupportedReason || '目前環境不支援本機資料夾自動同步';
+      } else if (fs.status === 'synced' && fs.folderName) {
+        const shortName = fs.folderName.length > 10 ? fs.folderName.slice(0, 10) + '…' : fs.folderName;
+        topBtn.textContent = '📂 ' + shortName;
+        topBtn.classList.add('is-synced');
+        topBtn.title = '已連結本機資料夾「' + fs.folderName + '」（自動同步中）';
+      } else if (fs.status === 'syncing') {
+        topBtn.textContent = '📂 同步中…';
+        topBtn.classList.add('is-needs-permission');
+        topBtn.title = '正在同步至本機資料夾…';
+      } else if (fs.status === 'needs_permission' && fs.folderName) {
+        topBtn.textContent = '📂 恢復同步';
+        topBtn.classList.add('is-needs-permission');
+        topBtn.title = '點一下即可恢復自動同步至「' + fs.folderName + '」';
+      } else if (fs.status === 'error') {
+        topBtn.textContent = '📂 同步異常';
+        topBtn.classList.add('is-error');
+        topBtn.title = fs.lastError || '本機資料夾寫入失敗，請重新連結';
+      } else {
+        topBtn.textContent = '📂 本機資料夾';
+        topBtn.title = '連結本機資料夾（預設文件或自選路徑），自動落盤防瀏覽器清空';
+      }
+    }
+
+    if (banner) {
+      const shouldShowBanner =
+        fs.supported &&
+        fs.status === 'needs_permission' &&
+        Boolean(fs.handle) &&
+        !fs.bannerDismissed;
+      banner.classList.toggle('hidden', !shouldShowBanner);
+      if (shouldShowBanner && bannerText) {
+        bannerText.textContent =
+          '📂 上次同步資料夾「' + (fs.folderName || '本機便箋資料') + '」已記住，點一下即可恢復自動寫入硬碟。';
+      }
+    }
+
+    // 同步彈窗內容更新
+    const statePill = $('folderSyncStatePill');
+    const folderNameEl = $('folderSyncFolderName');
+    const modeEl = $('folderSyncModeLabel');
+    const lastTimeEl = $('folderSyncLastTime');
+    const persistEl = $('folderPersistState');
+    const unsupportedBox = $('folderSyncUnsupportedBox');
+    const pathChoices = $('folderSyncPathChoices');
+    const activeActions = $('folderSyncActiveActions');
+    const reconnectBtn = $('folderReconnectBtn');
+    const syncNowBtn = $('folderSyncNowBtn');
+
+    if (statePill) {
+      statePill.className = 'folder-status-value';
+      if (!fs.supported) {
+        statePill.textContent = '目前瀏覽器不支援';
+        statePill.classList.add('is-warn');
+      } else if (fs.status === 'synced') {
+        statePill.textContent = '✅ 已連結（即時自動寫入）';
+        statePill.classList.add('is-ok');
+      } else if (fs.status === 'syncing') {
+        statePill.textContent = '⏳ 同步中…';
+        statePill.classList.add('is-warn');
+      } else if (fs.status === 'needs_permission') {
+        statePill.textContent = '⚠ 待點擊恢復授權';
+        statePill.classList.add('is-warn');
+      } else if (fs.status === 'error') {
+        statePill.textContent = '❌ 同步失敗（請重試或重選）';
+        statePill.classList.add('is-error');
+      } else {
+        statePill.textContent = '尚未連結';
+      }
+    }
+
+    if (folderNameEl) {
+      folderNameEl.textContent = fs.folderName || '—';
+    }
+    if (modeEl) {
+      modeEl.textContent = fs.folderName
+        ? (fs.preset === 'custom' ? '自選路徑（D 槽／桌面／隨身碟）' : '預設位置（文件資料夾）')
+        : '—';
+    }
+    if (lastTimeEl) {
+      lastTimeEl.textContent = fs.lastSyncedAt ? DOMAIN.formatTimestamp(fs.lastSyncedAt) : '尚未同步';
+    }
+    if (persistEl) {
+      persistEl.className = 'folder-status-value';
+      if (!fs.persistSupported) {
+        persistEl.textContent = '瀏覽器不支援查詢';
+      } else if (fs.persisted) {
+        persistEl.textContent = '✅ 已啟用持久儲存保護';
+        persistEl.classList.add('is-ok');
+      } else {
+        persistEl.textContent = '⚠ 一般模式（強烈建議連結資料夾）';
+        persistEl.classList.add('is-warn');
+      }
+    }
+
+    if (unsupportedBox) {
+      unsupportedBox.textContent = fs.unsupportedReason || '';
+      unsupportedBox.classList.toggle('hidden', fs.supported);
+    }
+    if (pathChoices) {
+      pathChoices.classList.toggle('hidden', !fs.supported);
+    }
+    const hasHandle = Boolean(fs.supported && fs.handle);
+    if (activeActions) {
+      activeActions.classList.toggle('hidden', !hasHandle);
+    }
+    if (reconnectBtn) {
+      reconnectBtn.classList.toggle('hidden', !(hasHandle && (fs.status === 'needs_permission' || fs.status === 'error')));
+    }
+    if (syncNowBtn) {
+      syncNowBtn.classList.toggle('hidden', !(hasHandle && fs.status === 'synced'));
+    }
+
+    renderStorageStatus();
+  }
+
+  function openFolderSyncModal() {
+    renderFolderSyncUI();
+    if (state.folderSync.lastError) {
+      setFolderSyncStatusMsg(state.folderSync.lastError, 'error');
+    } else {
+      setFolderSyncStatusMsg('', '');
+    }
+    $('folderSyncModal').classList.remove('hidden');
+    document.body.classList.add('modal-open');
+    const firstBtn = state.folderSync.supported ? $('folderPickDefaultBtn') : $('folderSyncCloseFooterBtn');
+    if (firstBtn) firstBtn.focus();
+  }
+
+  function closeFolderSyncModal() {
+    $('folderSyncModal').classList.add('hidden');
+    if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
+      document.body.classList.remove('modal-open');
+    }
+  }
+
+  async function flushPendingDraftsBeforeFolderSync() {
+    if (state.composer.autoSaveTimer || state.composer.activeSavePromise) {
+      await flushComposerAutoSave(false).catch(() => {});
+    }
+    if (state.editor.autoSaveTimer || state.editor.activeSavePromise) {
+      await flushEditorAutoSave(false).catch(() => {});
+    }
+  }
+
+  async function performFolderBidirectionalSync(options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const fs = state.folderSync;
+    if (!FOLDER_SYNC || !fs.supported || !fs.handle) return false;
+
+    if (fs.timer) {
+      clearTimeout(fs.timer);
+      fs.timer = null;
+    }
+
+    fs.status = 'syncing';
+    fs.lastError = '';
+    renderFolderSyncUI();
+    setFolderSyncStatusMsg('正在安全比對並同步本機資料夾…', '');
+
+    try {
+      await flushPendingDraftsBeforeFolderSync();
+      const metaBefore = await state.db.getBackupMeta();
+      const result = await FOLDER_SYNC.syncFolderBidirectional(fs.handle, state.db, IMAGES);
+
+      fs.status = 'synced';
+      fs.initialSynced = true;
+      fs.lastSyncedAt = result.syncedAt;
+      fs.bannerDismissed = false;
+      fs.lastError = '';
+
+      await FOLDER_SYNC.saveStoredFolderMeta(state.db, fs.handle, {
+        name: fs.folderName,
+        preset: fs.preset,
+        lastSyncedAt: fs.lastSyncedAt
+      });
+
+      if (!result.missingImages || result.missingImages.length === 0) {
+        await state.db.markBackedUpIfUnchanged(
+          result.syncedAt,
+          metaBefore.dirtyChanges,
+          metaBefore.lastChangedAt
+        );
+      }
+
+      await reloadNotesAndRender(false, { skipFolderAutoSync: true });
+      renderFolderSyncUI();
+
+      const parts = [];
+      if (result.addedCount > 0) parts.push('載回 ' + result.addedCount + ' 則便箋');
+      if (result.updatedCount > 0) parts.push('更新 ' + result.updatedCount + ' 則');
+      if (result.importedImages > 0) parts.push('還原 ' + result.importedImages + ' 張圖片');
+      if (result.repairedImages > 0) parts.push('補回 ' + result.repairedImages + ' 張缺圖');
+      if (result.writtenImages > 0) parts.push('寫入 ' + result.writtenImages + ' 張圖片');
+      const detail = parts.length > 0 ? parts.join('、') : '共 ' + result.noteCount + ' 則便箋已對齊';
+      const summaryMsg = '已同步「' + fs.folderName + '」：' + detail;
+      setFolderSyncStatusMsg(summaryMsg, 'ok');
+      if (!opts.silent) {
+        showToast(summaryMsg, 'success');
+      }
+      return true;
+    } catch (err) {
+      const msg = err && err.message ? err.message : '本機資料夾同步失敗';
+      fs.status = 'error';
+      fs.lastError = msg;
+      renderFolderSyncUI();
+      setFolderSyncStatusMsg(msg, 'error');
+      if (!opts.silent) {
+        showToast(msg, 'error');
+      }
+      return false;
+    }
+  }
+
+  async function handlePickFolder(preset) {
+    if (!FOLDER_SYNC) return;
+    setFolderSyncStatusMsg('', '');
+    try {
+      const picked = await FOLDER_SYNC.pickSyncDirectory(preset, window);
+      state.folderSync.handle = picked.handle;
+      state.folderSync.folderName = picked.name;
+      state.folderSync.preset = picked.preset;
+      state.folderSync.initialSynced = false;
+      state.folderSync.bannerDismissed = false;
+      await performFolderBidirectionalSync({ silent: false });
+    } catch (err) {
+      if (err && err.name === 'AbortError') return; // 使用者自行取消選擇資料夾
+      let msg = err && err.message ? err.message : '選取資料夾失敗';
+      if (err && (err.name === 'SecurityError' || err.name === 'NotAllowedError')) {
+        msg = '瀏覽器基於安全限制不允許直接選取系統或根目錄，請在「文件」或磁碟內新建／選取一個專屬子資料夾（例如「本機便箋資料」）。';
+      }
+      setFolderSyncStatusMsg(msg, 'error');
+      showToast(msg, 'error');
+    }
+  }
+
+  async function handleReconnectFolder() {
+    const fs = state.folderSync;
+    if (!FOLDER_SYNC || !fs.handle) {
+      openFolderSyncModal();
+      return;
+    }
+    const granted = await FOLDER_SYNC.requestDirectoryPermission(fs.handle);
+    if (!granted) {
+      const msg = '尚未取得資料夾讀寫權限，請點擊允許或重新選取資料夾。';
+      setFolderSyncStatusMsg(msg, 'error');
+      showToast(msg, 'error');
+      return;
+    }
+    await performFolderBidirectionalSync({ silent: false });
+  }
+
+  async function handleDisconnectFolder() {
+    const fs = state.folderSync;
+    if (fs.timer) {
+      clearTimeout(fs.timer);
+      fs.timer = null;
+    }
+    fs.handle = null;
+    fs.folderName = '';
+    fs.preset = 'default';
+    fs.status = 'unlinked';
+    fs.initialSynced = false;
+    fs.lastSyncedAt = 0;
+    fs.lastError = '';
+    fs.bannerDismissed = false;
+    if (FOLDER_SYNC) {
+      await FOLDER_SYNC.clearStoredFolderMeta(state.db);
+    }
+    renderFolderSyncUI();
+    renderNotesBoard();
+    setFolderSyncStatusMsg('已解除資料夾連結（硬碟上的既有檔案皆完整保留）。', 'ok');
+    showToast('已解除資料夾連結，硬碟檔案不受影響', '');
+  }
+
+  function flushFolderAutoSync() {
+    const fs = state.folderSync;
+    if (fs.timer) {
+      clearTimeout(fs.timer);
+      fs.timer = null;
+    }
+    if (!FOLDER_SYNC || !fs.supported || !fs.handle || !fs.initialSynced) {
+      return Promise.resolve(false);
+    }
+    if (fs.status !== 'synced' && fs.status !== 'syncing') {
+      return Promise.resolve(false);
+    }
+
+    if (fs.activePromise) {
+      fs.pendingWrite = true;
+      return fs.activePromise;
+    }
+
+    const runLoop = async () => {
+      try {
+        do {
+          fs.pendingWrite = false;
+          fs.status = 'syncing';
+          renderStorageStatus();
+          const metaBefore = await state.db.getBackupMeta();
+          const res = await FOLDER_SYNC.writeSnapshotToFolder(fs.handle, state.db, {
+            pruneOrphanImages: true
+          });
+          fs.lastSyncedAt = res.syncedAt;
+          fs.status = 'synced';
+          fs.lastError = '';
+          await FOLDER_SYNC.saveStoredFolderMeta(state.db, fs.handle, {
+            name: fs.folderName,
+            preset: fs.preset,
+            lastSyncedAt: fs.lastSyncedAt
+          });
+          if (!res.missingImages || res.missingImages.length === 0) {
+            await state.db.markBackedUpIfUnchanged(
+              res.syncedAt,
+              metaBefore.dirtyChanges,
+              metaBefore.lastChangedAt
+            );
+            state.backupMeta = await state.db.getBackupMeta();
+          }
+        } while (fs.pendingWrite && fs.handle && fs.initialSynced);
+        renderFolderSyncUI();
+        return true;
+      } catch (err) {
+        fs.status = 'error';
+        fs.lastError = err && err.message ? err.message : '本機資料夾自動寫入失敗，請確認磁碟或權限狀態';
+        renderFolderSyncUI();
+        showToast('本機資料夾自動寫入失敗：' + fs.lastError, 'error');
+        return false;
+      } finally {
+        fs.activePromise = null;
+      }
+    };
+
+    fs.activePromise = runLoop();
+    return fs.activePromise;
+  }
+
+  function scheduleFolderAutoSync(immediate) {
+    const fs = state.folderSync;
+    if (!FOLDER_SYNC || !fs.supported || !fs.handle || !fs.initialSynced) return;
+    if (fs.status !== 'synced' && fs.status !== 'syncing') return;
+
+    if (fs.timer) {
+      clearTimeout(fs.timer);
+      fs.timer = null;
+    }
+    if (immediate) {
+      flushFolderAutoSync();
+      return;
+    }
+    fs.timer = setTimeout(() => {
+      fs.timer = null;
+      flushFolderAutoSync();
+    }, 600);
+  }
+
+  async function initFolderSyncState() {
+    const fs = state.folderSync;
+    if (!FOLDER_SYNC) return;
+
+    const support = FOLDER_SYNC.getSupportInfo(window, location);
+    fs.supported = support.supported;
+    fs.unsupportedReason = support.reason;
+
+    const persistRes = await FOLDER_SYNC.requestPersistentStorage(navigator);
+    fs.persistSupported = persistRes.supported;
+    fs.persisted = persistRes.persisted;
+
+    if (fs.supported && state.dbStatus && state.dbStatus.mode === 'indexeddb') {
+      const stored = await FOLDER_SYNC.loadStoredFolderMeta(state.db);
+      if (stored && stored.handle) {
+        fs.handle = stored.handle;
+        fs.folderName = (stored.info && stored.info.name) || stored.handle.name || '本機便箋資料';
+        fs.preset = stored.info && stored.info.preset === 'custom' ? 'custom' : 'default';
+        fs.lastSyncedAt = Number(stored.info && stored.info.lastSyncedAt) || 0;
+
+        const perm = await FOLDER_SYNC.queryDirectoryPermission(fs.handle);
+        if (perm === 'granted') {
+          await performFolderBidirectionalSync({ silent: true });
+          return;
+        }
+        fs.status = 'needs_permission';
+      }
+    }
+
+    renderFolderSyncUI();
+  }
+
+  /* ------------------------------------------------------------------------
      資料重新載入與事件綁定
      ------------------------------------------------------------------------ */
-  async function reloadNotesAndRender(skipDraftReRender) {
+  async function reloadNotesAndRender(skipDraftReRender, options) {
+    const opts = options && typeof options === 'object' ? options : {};
     state.notes = await state.db.getAllNotes();
     state.backupMeta = await state.db.getBackupMeta();
     renderStorageStatus();
     renderNotesBoard();
     if (!skipDraftReRender && state.composer.expanded) {
       renderComposerDraftUI();
+    }
+    if (!opts.skipFolderAutoSync) {
+      scheduleFolderAutoSync(false);
     }
   }
 
@@ -2882,6 +3352,38 @@
       if (shouldClose) closeTelegramModal();
     });
     $('emptyTrashBtn').addEventListener('click', handleEmptyTrashClick);
+
+    // 本機資料夾自動同步（預設文件與自選路徑）
+    $('folderSyncBtn').addEventListener('click', openFolderSyncModal);
+    $('folderSyncCloseBtn').addEventListener('click', closeFolderSyncModal);
+    $('folderSyncCloseFooterBtn').addEventListener('click', closeFolderSyncModal);
+    $('folderPickDefaultBtn').addEventListener('click', () => handlePickFolder('default'));
+    $('folderPickCustomBtn').addEventListener('click', () => handlePickFolder('custom'));
+    $('folderReconnectBtn').addEventListener('click', handleReconnectFolder);
+    $('folderSyncNowBtn').addEventListener('click', () => performFolderBidirectionalSync({ silent: false }));
+    $('folderDisconnectBtn').addEventListener('click', handleDisconnectFolder);
+    $('folderBannerReconnectBtn').addEventListener('click', handleReconnectFolder);
+    $('folderBannerSettingsBtn').addEventListener('click', openFolderSyncModal);
+    $('folderBannerDismissBtn').addEventListener('click', () => {
+      state.folderSync.bannerDismissed = true;
+      renderFolderSyncUI();
+    });
+    $('emptyFolderRestoreBtn').addEventListener('click', () => {
+      if (state.folderSync.status === 'needs_permission' && state.folderSync.handle) {
+        handleReconnectFolder();
+      } else {
+        openFolderSyncModal();
+      }
+    });
+    let folderBackdropDown = false;
+    $('folderSyncModal').addEventListener('pointerdown', (event) => {
+      folderBackdropDown = event.target === $('folderSyncModal');
+    });
+    $('folderSyncModal').addEventListener('click', (event) => {
+      const shouldClose = folderBackdropDown && event.target === $('folderSyncModal');
+      folderBackdropDown = false;
+      if (shouldClose) closeFolderSyncModal();
+    });
 
     // 備份與還原按鈕
     $('exportBackupBtn').addEventListener('click', handleExportBackup);
@@ -3361,7 +3863,9 @@
       }
 
       if (event.key === 'Escape' && !event.isComposing) {
-        if (!$('telegramModal').classList.contains('hidden')) {
+        if (!$('folderSyncModal').classList.contains('hidden')) {
+          closeFolderSyncModal();
+        } else if (!$('telegramModal').classList.contains('hidden')) {
           closeTelegramModal();
         } else if (!$('importModal').classList.contains('hidden')) {
           closeImportModal();
@@ -3397,6 +3901,7 @@
     window.addEventListener('pagehide', () => {
       if (state.composer.autoSaveTimer) flushComposerAutoSave(false);
       if (state.editor.autoSaveTimer) flushEditorAutoSave(false);
+      if (state.folderSync.timer) flushFolderAutoSync();
       cardThumbPool.revokeAll();
       draftThumbPool.revokeAll();
     });
@@ -3446,7 +3951,9 @@
 
     bindEvents();
     state.dbStatus = await state.db.init();
-    await reloadNotesAndRender();
+    await reloadNotesAndRender(false, { skipFolderAutoSync: true });
+    await initFolderSyncState();
+    renderNotesBoard();
     registerPwaSafely();
 
     if (state.dbStatus.mode === 'memory') {

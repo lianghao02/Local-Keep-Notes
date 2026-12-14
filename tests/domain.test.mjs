@@ -12,6 +12,7 @@ const require = createRequire(import.meta.url);
 
 const CONFIG = require(path.join(ROOT, 'js', 'config.js'));
 const DOMAIN = require(path.join(ROOT, 'js', 'domain.js'));
+const FOLDER_SYNC = require(path.join(ROOT, 'js', 'folder-sync.js'));
 const TELEGRAM = require(path.join(ROOT, 'js', 'telegram.js'));
 
 test('標籤正規化與解析：支援全形／半形逗號、頓號、去重與去除 #', () => {
@@ -623,4 +624,182 @@ test('Telegram 自動抓取 Chat ID：去重、最新優先與空結果提示', 
   assert.match(chats[0].label, /個人對話 · 小明 \(@ming\)/);
   assert.equal(chats[1].id, '-100999888');
   assert.equal(chats[1].label, '群組 · 傳來傳去');
+});
+
+function createMemoryDirHandle(name = '本機便箋資料') {
+  const files = new Map();
+  const dirs = new Map();
+
+  const makeFileHandle = (fileName) => ({
+    kind: 'file',
+    name: fileName,
+    async getFile() {
+      if (!files.has(fileName)) {
+        const err = new Error('Not found');
+        err.name = 'NotFoundError';
+        throw err;
+      }
+      const data = files.get(fileName);
+      const blob = data instanceof Blob ? data : new Blob([data]);
+      return {
+        name: fileName,
+        type: blob.type || '',
+        size: blob.size,
+        text: () => blob.text(),
+        arrayBuffer: () => blob.arrayBuffer()
+      };
+    },
+    async createWritable() {
+      const chunks = [];
+      return {
+        async write(chunk) { chunks.push(chunk); },
+        async close() {
+          const first = chunks.length === 1 ? chunks[0] : new Blob(chunks);
+          files.set(fileName, first);
+        },
+        async abort() {}
+      };
+    }
+  });
+
+  const handle = {
+    kind: 'directory',
+    name,
+    _files: files,
+    _dirs: dirs,
+    async getFileHandle(fileName, opts = {}) {
+      if (!files.has(fileName) && !opts.create) {
+        const err = new Error('Not found');
+        err.name = 'NotFoundError';
+        throw err;
+      }
+      if (!files.has(fileName) && opts.create) {
+        files.set(fileName, '');
+      }
+      return makeFileHandle(fileName);
+    },
+    async getDirectoryHandle(dirName, opts = {}) {
+      if (!dirs.has(dirName)) {
+        if (!opts.create) {
+          const err = new Error('Not found');
+          err.name = 'NotFoundError';
+          throw err;
+        }
+        dirs.set(dirName, createMemoryDirHandle(dirName));
+      }
+      return dirs.get(dirName);
+    },
+    async *entries() {
+      for (const fileName of files.keys()) {
+        yield [fileName, makeFileHandle(fileName)];
+      }
+      for (const [dirName, dirHandle] of dirs.entries()) {
+        yield [dirName, dirHandle];
+      }
+    },
+    async removeEntry(entryName) {
+      files.delete(entryName);
+      dirs.delete(entryName);
+    }
+  };
+  return handle;
+}
+
+test('本機資料夾同步：支援性偵測與預設／自選路徑參數', async () => {
+  assert.deepEqual(FOLDER_SYNC.buildPickerOptions('default'), {
+    id: 'keep-notes-default',
+    mode: 'readwrite',
+    startIn: 'documents'
+  });
+  assert.deepEqual(FOLDER_SYNC.buildPickerOptions('custom'), {
+    id: 'keep-notes-custom',
+    mode: 'readwrite',
+    startIn: 'desktop'
+  });
+
+  const fileRes = FOLDER_SYNC.getSupportInfo({ showDirectoryPicker: () => {} }, { protocol: 'file:', hostname: '' });
+  assert.equal(fileRes.supported, false);
+  assert.match(fileRes.reason, /file:\/\//);
+
+  const okRes = FOLDER_SYNC.getSupportInfo({ showDirectoryPicker: () => {} }, { protocol: 'https:', hostname: 'lianghao02.github.io' });
+  assert.equal(okRes.supported, true);
+
+  const noApiRes = FOLDER_SYNC.getSupportInfo({}, { protocol: 'https:', hostname: 'lianghao02.github.io' });
+  assert.equal(noApiRes.supported, false);
+
+  const persistRes = await FOLDER_SYNC.requestPersistentStorage({
+    storage: { persisted: async () => false, persist: async () => true }
+  });
+  assert.deepEqual(persistRes, { supported: true, persisted: true });
+});
+
+test('本機資料夾同步：寫入硬碟、瀏覽器清空後一鍵還原、雙向合併與安全孤兒清理', async () => {
+  const NotesDB = require(path.join(ROOT, 'js', 'db.js'));
+  const dir = createMemoryDirHandle('本機便箋資料');
+  const fakeImgHelper = {
+    async processImageBlob(blob, name, id) {
+      return {
+        meta: { id, name, mime: blob.type || 'image/png', size: blob.size, width: 10, height: 10 },
+        dbRecord: { id, name, mime: blob.type || 'image/png', size: blob.size, blob, thumbBlob: blob }
+      };
+    }
+  };
+
+  // 1) 瀏覽器 A 寫入便箋與圖片並首次同步到空資料夾
+  const dbA = new NotesDB();
+  await dbA.init();
+  const imgBlob = new Blob([new Uint8Array([137, 80, 78, 71, 1, 2, 3])], { type: 'image/png' });
+  await dbA.putImage({ id: 'img_case1', name: 'evidence.png', mime: 'image/png', size: imgBlob.size, blob: imgBlob });
+  const note1 = DOMAIN.createNoteRecord({
+    id: 'note_case1',
+    title: '重要紀錄',
+    body: '內容一',
+    images: [{ id: 'img_case1', name: 'evidence.png', mime: 'image/png', size: imgBlob.size }],
+    updatedAt: 1000
+  }, 1000);
+  await dbA.saveNote(note1);
+
+  const firstSync = await FOLDER_SYNC.syncFolderBidirectional(dir, dbA, fakeImgHelper);
+  assert.equal(firstSync.noteCount, 1);
+  assert.equal(firstSync.writtenImages, 1);
+  assert.ok(dir._files.has('notes.json'));
+  assert.ok(dir._files.has('README.txt'));
+  assert.ok(dir._dirs.get('images')._files.has('img_case1.png'));
+
+  // 模擬使用者在 images/ 自己放了一個非本工具檔案，確認同步清理絕不誤刪
+  dir._dirs.get('images')._files.set('user_keep_me.png', new Blob([new Uint8Array([9, 9])], { type: 'image/png' }));
+
+  // 2) 模擬 Chrome 網站資料被整個清零（全新空 DB B），連結同一個硬碟資料夾即可完整救回
+  const dbB = new NotesDB();
+  await dbB.init();
+  assert.equal((await dbB.getAllNotes()).length, 0);
+
+  const restoreSync = await FOLDER_SYNC.syncFolderBidirectional(dir, dbB, fakeImgHelper);
+  assert.equal(restoreSync.folderHadData, true);
+  assert.equal(restoreSync.addedCount, 1);
+  assert.equal(restoreSync.importedImages, 1);
+  assert.equal((await dbB.getAllNotes()).length, 1);
+  assert.equal((await dbB.getNote('note_case1')).title, '重要紀錄');
+  assert.ok(await dbB.getImage('img_case1'));
+
+  // 3) 雙向合併：B 新增一則便箋並更新 note_case1 為較新版，同步後兩邊皆最新且複用既有圖檔
+  await dbB.saveNote(DOMAIN.createNoteRecord({
+    id: 'note_case1',
+    title: '重要紀錄（更新）',
+    body: '最新內容',
+    images: [],
+    updatedAt: 2000
+  }, 2000));
+  await dbB.saveNote(DOMAIN.createNoteRecord({
+    id: 'note_case2',
+    title: '第二筆',
+    body: '獨立新增',
+    updatedAt: 2100
+  }, 2100));
+
+  const writeAfterDeleteImg = await FOLDER_SYNC.writeSnapshotToFolder(dir, dbB, { pruneOrphanImages: true });
+  assert.equal(writeAfterDeleteImg.noteCount, 2);
+  assert.equal(writeAfterDeleteImg.removedOrphanImages, 1);
+  assert.equal(dir._dirs.get('images')._files.has('img_case1.png'), false);
+  assert.equal(dir._dirs.get('images')._files.has('user_keep_me.png'), true);
 });

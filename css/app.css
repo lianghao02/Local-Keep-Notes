@@ -804,6 +804,52 @@ body.is-dragging-note .composer-dock .composer-card {
   color: var(--series-danger);
 }
 
+/* 本機資料夾恢復同步橫幅 */
+.folder-sync-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding: 11px 16px;
+  border-radius: var(--series-radius-lg);
+  border: var(--series-border-w) solid var(--series-accent);
+  background: var(--series-accent-soft);
+}
+
+.folder-sync-banner-text {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--series-ink);
+}
+
+.folder-sync-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#folderSyncBtn.is-synced {
+  background: var(--series-success-soft);
+  border-color: var(--series-success);
+  color: var(--series-success);
+}
+
+#folderSyncBtn.is-needs-permission {
+  background: var(--series-warn-soft);
+  border-color: var(--series-warn);
+  color: var(--series-warn);
+}
+
+#folderSyncBtn.is-error {
+  background: var(--series-danger-soft);
+  border-color: var(--series-danger);
+  color: var(--series-danger);
+}
+
 /* 垃圾桶提示橫幅 */
 .trash-banner {
   display: flex;
@@ -1358,6 +1404,14 @@ body.is-dragging-note .composer-dock .composer-card {
   color: var(--series-muted);
 }
 
+.empty-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
 /* ==========================================================================
    通用彈窗（便箋編輯／匯入確認）
    ========================================================================== */
@@ -1391,6 +1445,144 @@ body.is-dragging-note .composer-dock .composer-card {
 
 .tg-dialog {
   max-width: 600px;
+}
+
+.folder-sync-dialog {
+  max-width: 660px;
+}
+
+.folder-sync-intro {
+  margin: 0 0 14px;
+  font-size: 0.92rem;
+  line-height: 1.6;
+  color: var(--series-ink-soft);
+}
+
+.folder-status-card {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  border-radius: var(--series-radius-md);
+  border: var(--series-border-w-subtle) solid var(--series-border-strong);
+  background: var(--series-bg-surface);
+}
+
+.folder-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 0.88rem;
+}
+
+.folder-status-label {
+  color: var(--series-muted);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.folder-status-value {
+  color: var(--series-ink);
+  font-weight: 700;
+  text-align: right;
+  word-break: break-word;
+}
+
+.folder-status-value.is-ok {
+  color: var(--series-success);
+}
+
+.folder-status-value.is-warn {
+  color: var(--series-warn);
+}
+
+.folder-status-value.is-error {
+  color: var(--series-danger);
+}
+
+.folder-section-title {
+  margin: 0 0 10px;
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--series-ink);
+}
+
+.folder-path-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.folder-path-option {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--series-radius-md);
+  border: var(--series-border-w-subtle) solid var(--series-border-strong);
+  background: var(--series-bg-surface);
+}
+
+.folder-path-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.folder-path-title {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--series-ink);
+}
+
+.folder-path-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--series-radius-pill);
+  font-size: 0.74rem;
+  font-weight: 800;
+  background: var(--series-gold);
+  color: var(--series-ink);
+}
+
+.folder-path-badge-alt {
+  background: var(--series-bg-surface-warm);
+  border: 1px solid var(--series-border-strong);
+}
+
+.folder-path-desc {
+  margin: 0;
+  flex: 1;
+  font-size: 0.83rem;
+  line-height: 1.55;
+  color: var(--series-muted);
+}
+
+.folder-path-desc code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--series-bg-surface-warm);
+  color: var(--series-ink);
+  font-size: 0.82rem;
+}
+
+.folder-active-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.folder-footer-hint {
+  font-size: 0.8rem;
+  color: var(--series-muted);
+  font-weight: 600;
 }
 
 .tg-tabs {
@@ -2570,6 +2762,10 @@ body.is-editing-note .toast-container {
     max-height: 92dvh;
     border-radius: var(--series-radius-sheet) var(--series-radius-sheet) 0 0;
     border-bottom: none;
+  }
+
+  .folder-path-grid {
+    grid-template-columns: 1fr;
   }
 
   .lb-nav-btn {

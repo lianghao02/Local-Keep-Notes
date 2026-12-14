@@ -52,6 +52,9 @@
           <button id="telegramSettingsBtn" type="button" class="btn btn-secondary" data-testid="telegram-settings-btn" title="設定個人 Telegram Bot 以直接轉傳單張便箋圖文">
             ✈ TG 設定
           </button>
+          <button id="folderSyncBtn" type="button" class="btn btn-secondary" data-testid="folder-sync-btn" title="連結本機資料夾（預設文件或自選路徑），自動落盤防瀏覽器清空">
+            📂 本機資料夾
+          </button>
           <button id="exportBackupBtn" type="button" class="btn btn-secondary" data-testid="export-backup-btn">
             匯出備份
           </button>
@@ -93,6 +96,22 @@
         </div>
       </section>
 
+      <!-- 本機資料夾恢復同步提示橫幅 -->
+      <section id="folderSyncBanner" class="folder-sync-banner hidden" aria-live="polite" data-testid="folder-sync-banner">
+        <p id="folderSyncBannerText" class="folder-sync-banner-text">📂 已記住本機同步資料夾，點一下即可恢復自動寫入硬碟。</p>
+        <div class="folder-sync-banner-actions">
+          <button id="folderBannerReconnectBtn" type="button" class="btn btn-primary btn-compact" data-testid="folder-banner-reconnect-btn">
+            🔄 立即恢復同步
+          </button>
+          <button id="folderBannerSettingsBtn" type="button" class="btn btn-secondary btn-compact">
+            更換位置
+          </button>
+          <button id="folderBannerDismissBtn" type="button" class="btn btn-ghost btn-compact">
+            稍後
+          </button>
+        </div>
+      </section>
+
       <!-- 垃圾桶提示橫幅 -->
       <section id="trashBanner" class="trash-banner hidden" aria-live="polite">
         <p class="trash-banner-text">🗑 垃圾桶內的便箋可隨時按「復原」救回，或選擇永久刪除以釋放本機圖片空間。</p>
@@ -120,7 +139,12 @@
           <p id="emptyStateDesc" class="empty-desc">
             在下方輸入文字、貼上截圖或選擇圖片，便箋就會自動儲存在這個瀏覽器。
           </p>
-          <button id="clearFiltersBtn" type="button" class="btn btn-secondary hidden">清除全部篩選條件</button>
+          <div class="empty-actions">
+            <button id="emptyFolderRestoreBtn" type="button" class="btn btn-secondary hidden" data-testid="empty-folder-restore-btn">
+              📂 從本機資料夾載回／綁定
+            </button>
+            <button id="clearFiltersBtn" type="button" class="btn btn-secondary hidden">清除全部篩選條件</button>
+          </div>
         </div>
       </section>
     </div>
@@ -531,6 +555,101 @@
     </div>
   </div>
 
+  <!-- 本機資料夾自動同步彈窗 -->
+  <div id="folderSyncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="folderSyncModalTitle" data-testid="folder-sync-modal">
+    <div class="modal-card folder-sync-dialog">
+      <div class="modal-header">
+        <h2 id="folderSyncModalTitle" class="modal-title">📂 本機資料夾自動同步</h2>
+        <button id="folderSyncCloseBtn" type="button" class="icon-btn" aria-label="關閉本機資料夾設定">✕</button>
+      </div>
+
+      <div class="modal-body">
+        <p class="folder-sync-intro">
+          將便箋與圖片直接落盤到你的本機硬碟或隨身碟，即使瀏覽器清空網站資料或更新版本，只要重新連結同一個資料夾即可完整載回。全程 100% 離線，不經外部伺服器。
+        </p>
+
+        <section class="folder-status-card" aria-label="目前儲存與同步狀態">
+          <div class="folder-status-row">
+            <span class="folder-status-label">資料夾同步</span>
+            <strong id="folderSyncStatePill" class="folder-status-value">尚未連結</strong>
+          </div>
+          <div class="folder-status-row">
+            <span class="folder-status-label">目前資料夾</span>
+            <span id="folderSyncFolderName" class="folder-status-value">—</span>
+          </div>
+          <div class="folder-status-row">
+            <span class="folder-status-label">路徑模式</span>
+            <span id="folderSyncModeLabel" class="folder-status-value">—</span>
+          </div>
+          <div class="folder-status-row">
+            <span class="folder-status-label">上次同步</span>
+            <span id="folderSyncLastTime" class="folder-status-value">尚未同步</span>
+          </div>
+          <div class="folder-status-row">
+            <span class="folder-status-label">瀏覽器持久儲存</span>
+            <span id="folderPersistState" class="folder-status-value">檢查中…</span>
+          </div>
+        </section>
+
+        <p id="folderSyncUnsupportedBox" class="import-warning hidden"></p>
+
+        <section id="folderSyncPathChoices" class="folder-path-section" aria-label="選擇本機同步路徑">
+          <h3 class="folder-section-title">選擇同步位置（預設或自選）</h3>
+          <div class="folder-path-grid">
+            <div class="folder-path-option">
+              <div class="folder-path-head">
+                <strong class="folder-path-title">預設位置（文件資料夾）</strong>
+                <span class="folder-path-badge">僅有 C 槽推薦</span>
+              </div>
+              <p class="folder-path-desc">
+                預設開啟 Windows「文件」目錄，請在裡面新建或選取專屬子資料夾（例如 <code>本機便箋資料</code>），避免直接選取整個文件根目錄。
+              </p>
+              <button id="folderPickDefaultBtn" type="button" class="btn btn-primary" data-testid="folder-pick-default-btn">
+                📁 選取預設位置（文件）
+              </button>
+            </div>
+
+            <div class="folder-path-option">
+              <div class="folder-path-head">
+                <strong class="folder-path-title">自選其他路徑</strong>
+                <span class="folder-path-badge folder-path-badge-alt">D 槽／隨身碟</span>
+              </div>
+              <p class="folder-path-desc">
+                自由切換至 D 槽、桌面、加密隨身碟或私人電腦的同步目錄；請勿選在公開 Git 專案資料夾內，避免誤推敏感資料。
+              </p>
+              <button id="folderPickCustomBtn" type="button" class="btn btn-secondary" data-testid="folder-pick-custom-btn">
+                📂 自選其他資料夾…
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <div id="folderSyncActiveActions" class="folder-active-actions hidden">
+          <button id="folderReconnectBtn" type="button" class="btn btn-primary hidden" data-testid="folder-reconnect-btn">
+            🔄 恢復連結並同步
+          </button>
+          <button id="folderSyncNowBtn" type="button" class="btn btn-secondary hidden" data-testid="folder-sync-now-btn">
+            🔄 立即雙向同步
+          </button>
+          <button id="folderDisconnectBtn" type="button" class="btn btn-danger-ghost" data-testid="folder-disconnect-btn">
+            解除資料夾連結（不刪硬碟檔案）
+          </button>
+        </div>
+
+        <p id="folderSyncStatusMsg" class="tg-status-msg" aria-live="polite"></p>
+
+        <p class="import-note">
+          安全與合併說明：首次連結或恢復授權時會自動採安全合併（以較新更新時間為準，保留兩邊不覆蓋；若瀏覽器已被清空為 0 則，會自動載回硬碟資料夾內所有便箋與圖片）。他人開啟相同網址僅能存取其本機瀏覽器，無法存取你的硬碟資料。
+        </p>
+      </div>
+
+      <div class="modal-footer import-footer">
+        <span class="folder-footer-hint">支援電腦版 Chrome／Edge（HTTPS／localhost）</span>
+        <button id="folderSyncCloseFooterBtn" type="button" class="btn btn-ghost">關閉</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 雙層舞台全螢幕大圖燈箱 -->
   <div id="lightboxModal" class="lightbox-backdrop hidden" role="dialog" aria-modal="true" aria-label="圖片大圖預覽">
     <div class="lightbox-topbar">
@@ -585,6 +704,7 @@
   <script src="js/db.js"></script>
   <script src="js/images.js"></script>
   <script src="js/backup.js"></script>
+  <script src="js/folder-sync.js"></script>
   <script src="js/telegram.js"></script>
   <script src="js/lightbox.js"></script>
   <script src="js/app.js"></script>
