@@ -343,16 +343,30 @@
      ------------------------------------------------------------------------ */
   function renderStorageStatus() {
     const badge = $('storageStatusBadge');
-    badge.className = 'status-pill';
+    const backupHint = $('manualBackupMetaHint');
+    const fsState = state.folderSync;
+    const dirty = state.backupMeta.dirtyChanges || 0;
+
+    if (backupHint) {
+      if (state.backupMeta.lastBackupAt) {
+        backupHint.textContent = '上次備份：' + DOMAIN.formatTimestamp(state.backupMeta.lastBackupAt);
+      } else if (dirty > 0 && state.notes.length > 0) {
+        backupHint.textContent = '目前有未手動備份的變更';
+      } else {
+        backupHint.textContent = '尚未手動匯出 ZIP';
+      }
+    }
+
+    if (!badge) return;
+    badge.className = 'status-indicator';
 
     if (state.dbStatus && state.dbStatus.mode === 'memory') {
       badge.classList.add('status-danger');
       badge.textContent = '暫存，請備份';
-      badge.title = '瀏覽器限制 IndexedDB（' + state.dbStatus.fallbackReason + '），關閉分頁前請務必匯出 ZIP 備份。';
+      badge.title = '瀏覽器限制 IndexedDB（' + state.dbStatus.fallbackReason + '），關閉分頁前請務必至「⚙ 設定」匯出 ZIP 備份。';
       return;
     }
 
-    const fsState = state.folderSync;
     if (fsState.status === 'syncing') {
       badge.classList.add('status-warn');
       badge.textContent = '同步硬碟中…';
@@ -363,24 +377,35 @@
     if (fsState.status === 'error') {
       badge.classList.add('status-danger');
       badge.textContent = '硬碟同步異常';
-      badge.title = fsState.lastError || '本機資料夾寫入失敗，點選「本機資料夾」重新連結。';
+      badge.title = (fsState.lastError || '本機資料夾寫入失敗') + '（請至「⚙ 設定」重新連結或檢查）';
+      return;
+    }
+
+    if (fsState.status === 'needs_permission' && fsState.folderName) {
+      badge.classList.add('status-warn');
+      badge.textContent = '待恢復同步';
+      badge.title = '上次同步資料夾「' + fsState.folderName + '」待恢復授權，可至「⚙ 設定」或上方橫幅恢復同步。';
       return;
     }
 
     if (fsState.status === 'synced' && fsState.initialSynced) {
       badge.classList.add('status-ok');
-      badge.textContent = '已同步硬碟';
+      if (fsState.folderName) {
+        const shortName = fsState.folderName.length > 8 ? fsState.folderName.slice(0, 8) + '…' : fsState.folderName;
+        badge.textContent = '已同步：' + shortName;
+      } else {
+        badge.textContent = '已同步硬碟';
+      }
       badge.title =
         '已同步至本機資料夾「' + (fsState.folderName || '') + '」' +
         (fsState.lastSyncedAt ? '（' + DOMAIN.formatTimestamp(fsState.lastSyncedAt) + '）' : '');
       return;
     }
 
-    const dirty = state.backupMeta.dirtyChanges || 0;
     if (dirty > 0 && state.notes.length > 0) {
       badge.classList.add('status-warn');
       badge.textContent = '本機已存・待備份';
-      badge.title = '所有變更已自動寫入本機瀏覽器資料庫，建議連結本機資料夾或定期點「匯出備份」留存 ZIP 檔案。';
+      badge.title = '所有變更已自動寫入本機瀏覽器資料庫，建議至「⚙ 設定」連結本機資料夾或匯出 ZIP 備份。';
       return;
     }
 
@@ -391,7 +416,7 @@
     } else {
       badge.textContent = '本機已就緒';
       badge.title = fsState.persisted
-        ? '已啟用瀏覽器持久儲存保護；可另連結本機資料夾雙重備援。'
+        ? '已啟用瀏覽器持久儲存保護；可至「⚙ 設定」另連結本機資料夾雙重備援。'
         : '所有便箋與圖片僅存放於這台裝置的瀏覽器本機資料庫。';
     }
   }
@@ -2364,29 +2389,46 @@
   }
 
   /* ------------------------------------------------------------------------
-     Telegram 設定彈窗與單張便箋圖文轉傳
+     統一設定彈窗（頁籤 1：資料與備份 ／ 頁籤 2：Telegram 轉傳）
      ------------------------------------------------------------------------ */
-  function setTelegramModalTab(tabName) {
-    const isGuide = tabName === 'guide';
-    const settingsTab = $('tgTabSettings');
-    const guideTab = $('tgTabGuide');
-    const settingsPanel = $('tgPanelSettings');
-    const guidePanel = $('tgPanelGuide');
-    const settingsFooter = $('tgSettingsFooter');
-    const guideFooter = $('tgGuideFooter');
-    const modalBody = $('tgModalBody');
+  function setSettingsModalTab(tabName) {
+    const isTelegram = tabName === 'telegram';
+    const dataTab = $('settingsTabData');
+    const tgTab = $('settingsTabTelegram');
+    const dataPanel = $('settingsPanelData');
+    const tgPanel = $('settingsPanelTelegram');
+    const dataFooter = $('settingsDataFooter');
+    const tgFooter = $('settingsTgFooter');
+    const modalBody = $('settingsModalBody');
 
-    if (settingsTab && guideTab) {
-      settingsTab.classList.toggle('is-active', !isGuide);
-      settingsTab.setAttribute('aria-selected', String(!isGuide));
-      guideTab.classList.toggle('is-active', isGuide);
-      guideTab.setAttribute('aria-selected', String(isGuide));
+    if (dataTab && tgTab) {
+      dataTab.classList.toggle('is-active', !isTelegram);
+      dataTab.setAttribute('aria-selected', String(!isTelegram));
+      tgTab.classList.toggle('is-active', isTelegram);
+      tgTab.setAttribute('aria-selected', String(isTelegram));
     }
-    if (settingsPanel) settingsPanel.classList.toggle('hidden', isGuide);
-    if (guidePanel) guidePanel.classList.toggle('hidden', !isGuide);
-    if (settingsFooter) settingsFooter.classList.toggle('hidden', isGuide);
-    if (guideFooter) guideFooter.classList.toggle('hidden', !isGuide);
+    if (dataPanel) dataPanel.classList.toggle('hidden', isTelegram);
+    if (tgPanel) tgPanel.classList.toggle('hidden', !isTelegram);
+    if (dataFooter) dataFooter.classList.toggle('hidden', isTelegram);
+    if (tgFooter) tgFooter.classList.toggle('hidden', !isTelegram);
     if (modalBody) modalBody.scrollTop = 0;
+  }
+
+  function hydrateTelegramForm() {
+    const s = TELEGRAM.getSettings();
+    const tokenEl = $('tgBotTokenInput');
+    const chatIdEl = $('tgChatIdInput');
+    const rememberEl = $('tgRememberInput');
+    if (tokenEl) tokenEl.value = s.botToken || '';
+    if (chatIdEl) chatIdEl.value = s.chatId || '';
+    if (rememberEl) rememberEl.checked = Boolean(s.remember);
+  }
+
+  function setTgStatusMsg(text, tone) {
+    const msg = $('tgStatusMsg');
+    if (!msg) return;
+    msg.textContent = text || '';
+    msg.className = 'tg-status-msg' + (tone === 'ok' ? ' is-ok' : tone === 'error' ? ' is-error' : '');
   }
 
   function clearDetectedChats() {
@@ -2413,37 +2455,61 @@
       btn.addEventListener('click', () => {
         $('tgChatIdInput').value = chat.id;
         renderDetectedChats(chats, chat.id);
-        const msg = $('tgStatusMsg');
-        msg.textContent = '已選取目標對話：' + chat.label + '（' + chat.id + '）';
-        msg.className = 'tg-status-msg is-ok';
+        setTgStatusMsg('已選取目標對話：' + chat.label + '（' + chat.id + '）', 'ok');
       });
       wrap.appendChild(btn);
     }
     wrap.classList.remove('hidden');
   }
 
-  function openTelegramModal(pendingNoteId) {
-    state.pendingTelegramNoteId = pendingNoteId || null;
-    const s = TELEGRAM.getSettings();
-    $('tgBotTokenInput').value = s.botToken || '';
-    $('tgChatIdInput').value = s.chatId || '';
-    $('tgRememberInput').checked = Boolean(s.remember);
+  function openSettingsModal(initialTab, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const tab = initialTab === 'telegram' ? 'telegram' : 'data';
+    state.pendingTelegramNoteId = opts.pendingNoteId || null;
+
+    renderFolderSyncUI();
+    if (state.folderSync.lastError) {
+      setFolderSyncStatusMsg(state.folderSync.lastError, 'error');
+    } else {
+      setFolderSyncStatusMsg('', '');
+    }
+
+    hydrateTelegramForm();
     clearDetectedChats();
-    const msg = $('tgStatusMsg');
-    msg.textContent = pendingNoteId ? '填妥 Bot Token 與 Chat ID 並儲存，即可立刻傳送該則便箋。' : '';
-    msg.className = 'tg-status-msg';
-    setTelegramModalTab('settings');
-    $('telegramModal').classList.remove('hidden');
+    setTgStatusMsg(
+      state.pendingTelegramNoteId ? '填妥 Bot Token 與 Chat ID 並儲存，即可立刻傳送該則便箋。' : '',
+      ''
+    );
+    const guideDetails = $('tgGuideDetails');
+    if (guideDetails) guideDetails.open = false;
+
+    setSettingsModalTab(tab);
+    $('settingsModal').classList.remove('hidden');
     document.body.classList.add('modal-open');
-    $('tgBotTokenInput').focus();
+
+    if (tab === 'telegram') {
+      const tokenEl = $('tgBotTokenInput');
+      if (tokenEl) tokenEl.focus();
+    } else {
+      const firstBtn = state.folderSync.supported ? $('folderPickDefaultBtn') : $('exportBackupBtn');
+      if (firstBtn) firstBtn.focus();
+    }
   }
 
-  function closeTelegramModal() {
-    $('telegramModal').classList.add('hidden');
+  function closeSettingsModal() {
+    $('settingsModal').classList.add('hidden');
     state.pendingTelegramNoteId = null;
     if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
       document.body.classList.remove('modal-open');
     }
+  }
+
+  function openTelegramModal(pendingNoteId) {
+    openSettingsModal('telegram', { pendingNoteId: pendingNoteId || null });
+  }
+
+  function closeTelegramModal() {
+    closeSettingsModal();
   }
 
   async function handleTelegramDetectChatId() {
@@ -2782,6 +2848,9 @@
         $('importConfirmBtn').textContent = '確認合併匯入';
       }
 
+      if (!$('settingsModal').classList.contains('hidden')) {
+        closeSettingsModal();
+      }
       $('importModal').classList.remove('hidden');
       document.body.classList.add('modal-open');
     } catch (err) {
@@ -2892,37 +2961,8 @@
 
   function renderFolderSyncUI() {
     const fs = state.folderSync;
-    const topBtn = $('folderSyncBtn');
     const banner = $('folderSyncBanner');
     const bannerText = $('folderSyncBannerText');
-
-    if (topBtn) {
-      topBtn.classList.remove('is-synced', 'is-needs-permission', 'is-error');
-      if (!fs.supported) {
-        topBtn.textContent = '📂 本機資料夾';
-        topBtn.title = fs.unsupportedReason || '目前環境不支援本機資料夾自動同步';
-      } else if (fs.status === 'synced' && fs.folderName) {
-        const shortName = fs.folderName.length > 10 ? fs.folderName.slice(0, 10) + '…' : fs.folderName;
-        topBtn.textContent = '📂 ' + shortName;
-        topBtn.classList.add('is-synced');
-        topBtn.title = '已連結本機資料夾「' + fs.folderName + '」（自動同步中）';
-      } else if (fs.status === 'syncing') {
-        topBtn.textContent = '📂 同步中…';
-        topBtn.classList.add('is-needs-permission');
-        topBtn.title = '正在同步至本機資料夾…';
-      } else if (fs.status === 'needs_permission' && fs.folderName) {
-        topBtn.textContent = '📂 恢復同步';
-        topBtn.classList.add('is-needs-permission');
-        topBtn.title = '點一下即可恢復自動同步至「' + fs.folderName + '」';
-      } else if (fs.status === 'error') {
-        topBtn.textContent = '📂 同步異常';
-        topBtn.classList.add('is-error');
-        topBtn.title = fs.lastError || '本機資料夾寫入失敗，請重新連結';
-      } else {
-        topBtn.textContent = '📂 本機資料夾';
-        topBtn.title = '連結本機資料夾（預設文件或自選路徑），自動落盤防瀏覽器清空';
-      }
-    }
 
     if (banner) {
       const shouldShowBanner =
@@ -2937,7 +2977,7 @@
       }
     }
 
-    // 同步彈窗內容更新
+    // 設定彈窗內「資料與備份」與「Telegram 轉傳」同步區塊狀態更新
     const statePill = $('folderSyncStatePill');
     const folderNameEl = $('folderSyncFolderName');
     const modeEl = $('folderSyncModeLabel');
@@ -2947,6 +2987,7 @@
     const pathChoices = $('folderSyncPathChoices');
     const tgRow = $('folderSyncTgRow');
     const tgCheckbox = $('folderSyncTgCheckbox');
+    const tgHint = $('folderSyncTgHint');
     const activeActions = $('folderSyncActiveActions');
     const reconnectBtn = $('folderReconnectBtn');
     const syncNowBtn = $('folderSyncNowBtn');
@@ -3004,13 +3045,18 @@
     if (pathChoices) {
       pathChoices.classList.toggle('hidden', !fs.supported);
     }
+    const hasHandle = Boolean(fs.supported && fs.handle);
     if (tgRow) {
       tgRow.classList.toggle('hidden', !fs.supported);
+      tgRow.classList.toggle('is-disabled', fs.supported && !hasHandle);
     }
     if (tgCheckbox) {
-      tgCheckbox.checked = Boolean(fs.syncTelegram);
+      tgCheckbox.disabled = !hasHandle;
+      tgCheckbox.checked = hasHandle && Boolean(fs.syncTelegram);
     }
-    const hasHandle = Boolean(fs.supported && fs.handle);
+    if (tgHint) {
+      tgHint.classList.toggle('hidden', !fs.supported || hasHandle);
+    }
     if (activeActions) {
       activeActions.classList.toggle('hidden', !hasHandle);
     }
@@ -3025,23 +3071,11 @@
   }
 
   function openFolderSyncModal() {
-    renderFolderSyncUI();
-    if (state.folderSync.lastError) {
-      setFolderSyncStatusMsg(state.folderSync.lastError, 'error');
-    } else {
-      setFolderSyncStatusMsg('', '');
-    }
-    $('folderSyncModal').classList.remove('hidden');
-    document.body.classList.add('modal-open');
-    const firstBtn = state.folderSync.supported ? $('folderPickDefaultBtn') : $('folderSyncCloseFooterBtn');
-    if (firstBtn) firstBtn.focus();
+    openSettingsModal('data');
   }
 
   function closeFolderSyncModal() {
-    $('folderSyncModal').classList.add('hidden');
-    if (!document.querySelector('.modal-backdrop:not(.hidden)') && !lightbox.isOpen()) {
-      document.body.classList.remove('modal-open');
-    }
+    closeSettingsModal();
   }
 
   async function flushPendingDraftsBeforeFolderSync() {
@@ -3077,6 +3111,7 @@
       });
       if (tgResult.action === 'restored') {
         fs.syncTelegram = true;
+        hydrateTelegramForm();
       }
 
       fs.status = 'synced';
@@ -3326,15 +3361,6 @@
   }
 
   function bindEvents() {
-    const toolsButton = $('toolsButton');
-    function setToolsOpen(open) {
-      toolsButton.setAttribute('aria-expanded', String(open));
-      $('toolsMenu').classList.toggle('is-open', open);
-    }
-    toolsButton.addEventListener('click', () => setToolsOpen(!$('toolsMenu').classList.contains('is-open')));
-    document.addEventListener('click', event => {
-      if (!toolsButton.contains(event.target)) setToolsOpen(false);
-    });
     $('orderSelect').addEventListener('change', event => {
       state.filters.order = event.target.value;
       renderNotesBoard();
@@ -3360,52 +3386,58 @@
       searchInput.focus();
     });
 
-    // Telegram 設定與垃圾桶清空
-    $('telegramSettingsBtn').addEventListener('click', () => openTelegramModal(null));
-    $('tgCloseBtn').addEventListener('click', closeTelegramModal);
-    $('tgCancelBtn').addEventListener('click', closeTelegramModal);
-    $('tgGuideCloseBtn').addEventListener('click', closeTelegramModal);
-    $('tgTabSettings').addEventListener('click', () => setTelegramModalTab('settings'));
-    $('tgTabGuide').addEventListener('click', () => setTelegramModalTab('guide'));
-    $('tgOpenGuideInlineBtn').addEventListener('click', () => setTelegramModalTab('guide'));
-    $('tgBackToSettingsBtn').addEventListener('click', () => {
-      setTelegramModalTab('settings');
-      if (!$('tgBotTokenInput').value.trim()) {
-        $('tgBotTokenInput').focus();
-      } else {
-        $('tgChatIdInput').focus();
-      }
-    });
-    $('tgTabList').addEventListener('keydown', (event) => {
+    // 統一設定彈窗與雙頁籤切換
+    $('settingsBtn').addEventListener('click', () => openSettingsModal('data'));
+    $('settingsCloseBtn').addEventListener('click', closeSettingsModal);
+    $('settingsCloseFooterBtn').addEventListener('click', closeSettingsModal);
+    $('tgCancelBtn').addEventListener('click', closeSettingsModal);
+    $('settingsTabData').addEventListener('click', () => setSettingsModalTab('data'));
+    $('settingsTabTelegram').addEventListener('click', () => setSettingsModalTab('telegram'));
+    $('settingsTabList').addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault();
-      const nextIsGuide = document.activeElement === $('tgTabSettings');
-      setTelegramModalTab(nextIsGuide ? 'guide' : 'settings');
-      (nextIsGuide ? $('tgTabGuide') : $('tgTabSettings')).focus();
+      const nextIsTg = document.activeElement === $('settingsTabData');
+      setSettingsModalTab(nextIsTg ? 'telegram' : 'data');
+      (nextIsTg ? $('settingsTabTelegram') : $('settingsTabData')).focus();
+    });
+    let settingsBackdropDown = false;
+    $('settingsModal').addEventListener('pointerdown', (event) => {
+      settingsBackdropDown = event.target === $('settingsModal');
+    });
+    $('settingsModal').addEventListener('click', (event) => {
+      const shouldClose = settingsBackdropDown && event.target === $('settingsModal');
+      settingsBackdropDown = false;
+      if (shouldClose) closeSettingsModal();
+    });
+
+    // Telegram 轉傳設定、教學展開與垃圾桶清空
+    $('tgOpenGuideInlineBtn').addEventListener('click', () => {
+      const details = $('tgGuideDetails');
+      if (!details) return;
+      details.open = true;
+      details.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    });
+    $('tgGoToFolderTabBtn').addEventListener('click', () => {
+      setSettingsModalTab('data');
+      const targetBtn = state.folderSync.supported ? $('folderPickDefaultBtn') : $('exportBackupBtn');
+      if (targetBtn) targetBtn.focus();
     });
     $('tgDetectChatIdBtn').addEventListener('click', handleTelegramDetectChatId);
     $('tgTestBtn').addEventListener('click', handleTelegramTest);
     $('tgSaveBtn').addEventListener('click', handleTelegramSave);
     $('tgClearBtn').addEventListener('click', handleTelegramClear);
-    let tgBackdropDown = false;
-    $('telegramModal').addEventListener('pointerdown', (event) => {
-      tgBackdropDown = event.target === $('telegramModal');
-    });
-    $('telegramModal').addEventListener('click', (event) => {
-      const shouldClose = tgBackdropDown && event.target === $('telegramModal');
-      tgBackdropDown = false;
-      if (shouldClose) closeTelegramModal();
-    });
     $('emptyTrashBtn').addEventListener('click', handleEmptyTrashClick);
 
     // 本機資料夾自動同步（預設文件與自選路徑）
-    $('folderSyncBtn').addEventListener('click', openFolderSyncModal);
-    $('folderSyncCloseBtn').addEventListener('click', closeFolderSyncModal);
-    $('folderSyncCloseFooterBtn').addEventListener('click', closeFolderSyncModal);
     $('folderPickDefaultBtn').addEventListener('click', () => handlePickFolder('default'));
     $('folderPickCustomBtn').addEventListener('click', () => handlePickFolder('custom'));
     $('folderSyncTgCheckbox').addEventListener('change', async (event) => {
       const fs = state.folderSync;
+      if (!fs.handle) {
+        event.target.checked = false;
+        setTgStatusMsg('請先至「📂 資料與備份」連結本機資料夾後再啟用。', 'error');
+        return;
+      }
       fs.syncTelegram = Boolean(event.target.checked);
       if (FOLDER_SYNC && fs.handle) {
         await FOLDER_SYNC.saveStoredFolderMeta(state.db, fs.handle, {
@@ -3419,17 +3451,20 @@
         try {
           const tgRes = await FOLDER_SYNC.syncTelegramSettingsWithFolder(fs.handle, TELEGRAM, { allowWrite: true });
           if (tgRes.action === 'written') {
-            setFolderSyncStatusMsg('已將 Telegram 設定寫入獨立檔 tg-settings.local.json。', 'ok');
+            setTgStatusMsg('已將 Telegram 設定寫入獨立檔 tg-settings.local.json。', 'ok');
           } else if (tgRes.action === 'restored') {
-            setFolderSyncStatusMsg('已從 tg-settings.local.json 載回 Telegram 設定。', 'ok');
+            hydrateTelegramForm();
+            setTgStatusMsg('已從 tg-settings.local.json 載回 Telegram 設定。', 'ok');
           } else {
-            setFolderSyncStatusMsg('已啟用同步：待於「✈ TG 設定」儲存後即會寫入 tg-settings.local.json。', 'ok');
+            setTgStatusMsg('已啟用同步：填寫憑證並勾選「記住在這台瀏覽器」儲存後，即會寫入 tg-settings.local.json。', 'ok');
           }
         } catch (err) {
-          setFolderSyncStatusMsg(err && err.message ? err.message : '寫入 tg-settings.local.json 失敗', 'error');
+          setTgStatusMsg(err && err.message ? err.message : '寫入 tg-settings.local.json 失敗', 'error');
         }
-      } else if (!fs.syncTelegram) {
-        setFolderSyncStatusMsg('已停止同步 Telegram 設定（不會刪除硬碟既有檔案）。', '');
+      } else if (fs.syncTelegram) {
+        setTgStatusMsg('已啟用同步：待恢復資料夾連結並儲存設定後即會寫入 tg-settings.local.json。', 'ok');
+      } else {
+        setTgStatusMsg('已停止同步 Telegram 設定（不會刪除硬碟既有檔案）。', '');
       }
     });
     $('folderReconnectBtn').addEventListener('click', handleReconnectFolder);
@@ -3448,17 +3483,8 @@
         openFolderSyncModal();
       }
     });
-    let folderBackdropDown = false;
-    $('folderSyncModal').addEventListener('pointerdown', (event) => {
-      folderBackdropDown = event.target === $('folderSyncModal');
-    });
-    $('folderSyncModal').addEventListener('click', (event) => {
-      const shouldClose = folderBackdropDown && event.target === $('folderSyncModal');
-      folderBackdropDown = false;
-      if (shouldClose) closeFolderSyncModal();
-    });
 
-    // 備份與還原按鈕
+    // 手動 ZIP 備份與還原按鈕
     $('exportBackupBtn').addEventListener('click', handleExportBackup);
     $('importBackupBtn').addEventListener('click', () => {
       $('importBackupInput').value = '';
@@ -3911,11 +3937,6 @@
       const tag = event.target && event.target.tagName ? event.target.tagName.toLowerCase() : '';
       const isTyping = tag === 'input' || tag === 'textarea' || event.target.isContentEditable;
 
-      if (event.key === 'Escape' && $('toolsMenu').classList.contains('is-open')) {
-        setToolsOpen(false);
-        toolsButton.focus();
-        return;
-      }
       const searchShortcut = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k';
       if ((searchShortcut || (!isTyping && event.key === '/')) &&
           document.querySelector('.modal-backdrop[aria-modal="true"]:not(.hidden)')) {
@@ -3936,10 +3957,8 @@
       }
 
       if (event.key === 'Escape' && !event.isComposing) {
-        if (!$('folderSyncModal').classList.contains('hidden')) {
-          closeFolderSyncModal();
-        } else if (!$('telegramModal').classList.contains('hidden')) {
-          closeTelegramModal();
+        if (!$('settingsModal').classList.contains('hidden')) {
+          closeSettingsModal();
         } else if (!$('importModal').classList.contains('hidden')) {
           closeImportModal();
         } else if (isEditorOpen()) {

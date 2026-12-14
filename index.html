@@ -44,24 +44,24 @@
       </div>
 
       <div class="topbar-actions">
-        <span id="storageStatusBadge" class="status-pill status-ok" role="status" aria-live="polite">
+        <span
+          id="storageStatusBadge"
+          class="status-indicator status-ok"
+          role="status"
+          aria-live="polite"
+          data-testid="storage-status-indicator"
+        >
           本機已就緒
         </span>
-        <button id="toolsButton" type="button" class="btn btn-secondary" aria-expanded="false" aria-controls="toolsMenu">管理</button>
-        <div id="toolsMenu" class="tools-menu">
-          <button id="telegramSettingsBtn" type="button" class="btn btn-secondary" data-testid="telegram-settings-btn" title="設定個人 Telegram Bot 以直接轉傳單張便箋圖文">
-            ✈ TG 設定
-          </button>
-          <button id="folderSyncBtn" type="button" class="btn btn-secondary" data-testid="folder-sync-btn" title="連結本機資料夾（預設文件或自選路徑），自動落盤防瀏覽器清空">
-            📂 本機資料夾
-          </button>
-          <button id="exportBackupBtn" type="button" class="btn btn-secondary" data-testid="export-backup-btn">
-            匯出備份
-          </button>
-          <button id="importBackupBtn" type="button" class="btn btn-secondary" data-testid="import-backup-btn">
-            匯入還原
-          </button>
-        </div>
+        <button
+          id="settingsBtn"
+          type="button"
+          class="btn btn-secondary"
+          data-testid="settings-btn"
+          title="管理本機資料夾同步、ZIP 備份還原與 Telegram 轉傳設定"
+        >
+          ⚙ 設定
+        </button>
         <input id="importBackupInput" type="file" accept=".zip,application/zip" class="sr-only">
       </div>
     </div>
@@ -390,49 +390,151 @@
     </div>
   </div>
 
-  <!-- Telegram 轉傳設定彈窗 -->
-  <div id="telegramModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="telegramModalTitle">
-    <div class="modal-card tg-dialog">
+  <!-- 統一設定彈窗（頁籤 1：資料與備份 ／ 頁籤 2：Telegram 轉傳） -->
+  <div id="settingsModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle" data-testid="settings-modal">
+    <div class="modal-card settings-dialog">
       <div class="modal-header">
-        <h2 id="telegramModalTitle" class="modal-title">✈ Telegram 圖文轉傳設定</h2>
-        <button id="tgCloseBtn" type="button" class="icon-btn" aria-label="關閉 Telegram 設定">✕</button>
+        <h2 id="settingsModalTitle" class="modal-title">⚙ 資料、備份與轉傳設定</h2>
+        <button id="settingsCloseBtn" type="button" class="icon-btn" aria-label="關閉設定">✕</button>
       </div>
 
-      <div id="tgTabList" class="tg-tabs" role="tablist" aria-label="Telegram 設定與教學頁籤">
+      <div id="settingsTabList" class="settings-tabs" role="tablist" aria-label="設定分頁">
         <button
-          id="tgTabSettings"
+          id="settingsTabData"
           type="button"
-          class="tg-tab-btn is-active"
+          class="settings-tab-btn is-active"
           role="tab"
           aria-selected="true"
-          aria-controls="tgPanelSettings"
-          data-tg-tab="settings"
-          data-testid="tg-tab-settings"
+          aria-controls="settingsPanelData"
+          data-settings-tab="data"
+          data-testid="settings-tab-data"
         >
-          ⚙ 連線設定
+          📂 資料與備份
         </button>
         <button
-          id="tgTabGuide"
+          id="settingsTabTelegram"
           type="button"
-          class="tg-tab-btn"
+          class="settings-tab-btn"
           role="tab"
           aria-selected="false"
-          aria-controls="tgPanelGuide"
-          data-tg-tab="guide"
-          data-testid="tg-tab-guide"
+          aria-controls="settingsPanelTelegram"
+          data-settings-tab="telegram"
+          data-testid="settings-tab-telegram"
         >
-          📖 申請與設定教學
+          ✈ Telegram 轉傳
         </button>
       </div>
 
-      <div id="tgModalBody" class="modal-body">
-        <div id="tgPanelSettings" class="tg-tab-panel" role="tabpanel" aria-labelledby="tgTabSettings">
+      <div id="settingsModalBody" class="modal-body">
+        <!-- 頁籤 1：資料與備份（本機資料夾自動同步 + 手動 ZIP 備份／還原） -->
+        <div id="settingsPanelData" class="settings-tab-panel" role="tabpanel" aria-labelledby="settingsTabData" data-testid="settings-panel-data">
+          <p class="folder-sync-intro">
+            將便箋與圖片直接落盤到你的本機硬碟或隨身碟，即使瀏覽器清空網站資料或更新版本，只要重新連結同一個資料夾即可完整載回。全程 100% 離線，不經外部伺服器。
+          </p>
+
+          <section class="folder-status-card" aria-label="目前儲存與同步狀態">
+            <div class="folder-status-row">
+              <span class="folder-status-label">資料夾同步</span>
+              <strong id="folderSyncStatePill" class="folder-status-value">尚未連結</strong>
+            </div>
+            <div class="folder-status-row">
+              <span class="folder-status-label">目前資料夾</span>
+              <span id="folderSyncFolderName" class="folder-status-value">—</span>
+            </div>
+            <div class="folder-status-row">
+              <span class="folder-status-label">路徑模式</span>
+              <span id="folderSyncModeLabel" class="folder-status-value">—</span>
+            </div>
+            <div class="folder-status-row">
+              <span class="folder-status-label">上次同步</span>
+              <span id="folderSyncLastTime" class="folder-status-value">尚未同步</span>
+            </div>
+            <div class="folder-status-row">
+              <span class="folder-status-label">瀏覽器持久儲存</span>
+              <span id="folderPersistState" class="folder-status-value">檢查中…</span>
+            </div>
+          </section>
+
+          <p id="folderSyncUnsupportedBox" class="import-warning hidden"></p>
+
+          <section id="folderSyncPathChoices" class="folder-path-section" aria-label="選擇本機同步路徑">
+            <h3 class="folder-section-title">選擇同步位置（預設或自選）</h3>
+            <div class="folder-path-grid">
+              <div class="folder-path-option">
+                <div class="folder-path-head">
+                  <strong class="folder-path-title">預設位置（文件資料夾）</strong>
+                  <span class="folder-path-badge">僅有 C 槽推薦</span>
+                </div>
+                <p class="folder-path-desc">
+                  預設開啟 Windows「文件」目錄，請在裡面新建或選取專屬子資料夾（例如 <code>本機便箋資料</code>），避免直接選取整個文件根目錄。
+                </p>
+                <button id="folderPickDefaultBtn" type="button" class="btn btn-primary" data-testid="folder-pick-default-btn">
+                  📁 選取預設位置（文件）
+                </button>
+              </div>
+
+              <div class="folder-path-option">
+                <div class="folder-path-head">
+                  <strong class="folder-path-title">自選其他路徑</strong>
+                  <span class="folder-path-badge folder-path-badge-alt">D 槽／隨身碟</span>
+                </div>
+                <p class="folder-path-desc">
+                  自由切換至 D 槽、桌面、加密隨身碟或私人電腦的同步目錄；請勿選在公開 Git 專案資料夾內，避免誤推敏感資料。
+                </p>
+                <button id="folderPickCustomBtn" type="button" class="btn btn-secondary" data-testid="folder-pick-custom-btn">
+                  📂 自選其他資料夾…
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <div id="folderSyncActiveActions" class="folder-active-actions hidden">
+            <button id="folderReconnectBtn" type="button" class="btn btn-primary hidden" data-testid="folder-reconnect-btn">
+              🔄 恢復連結並同步
+            </button>
+            <button id="folderSyncNowBtn" type="button" class="btn btn-secondary hidden" data-testid="folder-sync-now-btn">
+              🔄 立即雙向同步
+            </button>
+            <button id="folderDisconnectBtn" type="button" class="btn btn-danger-ghost" data-testid="folder-disconnect-btn">
+              解除資料夾連結（不刪硬碟檔案）
+            </button>
+          </div>
+
+          <p id="folderSyncStatusMsg" class="tg-status-msg" aria-live="polite"></p>
+
+          <p class="import-note">
+            安全與合併說明：首次連結或恢復授權時會自動採安全合併（以較新更新時間為準，保留兩邊不覆蓋；若瀏覽器已被清空為 0 則，會自動載回硬碟資料夾內所有便箋與圖片）。他人開啟相同網址僅能存取其本機瀏覽器，無法存取你的硬碟資料。
+          </p>
+
+          <section class="backup-manual-card" aria-label="手動 ZIP 備份與還原">
+            <div class="backup-manual-head">
+              <div>
+                <h3 class="folder-section-title backup-manual-title">📦 手動 ZIP 備份與還原</h3>
+                <p class="backup-manual-desc">
+                  打包完整便箋與圖片以換機搬家、手機留底或手動封存（ZIP 備份絕不含 Telegram 憑證）。
+                </p>
+              </div>
+            </div>
+            <div class="backup-manual-actions">
+              <button id="exportBackupBtn" type="button" class="btn btn-secondary" data-testid="export-backup-btn">
+                ⬇ 匯出 ZIP 備份
+              </button>
+              <button id="importBackupBtn" type="button" class="btn btn-secondary" data-testid="import-backup-btn">
+                ⬆ 匯入 ZIP 還原
+              </button>
+              <span id="manualBackupMetaHint" class="backup-manual-meta"></span>
+            </div>
+          </section>
+        </div>
+
+        <!-- 頁籤 2：Telegram 轉傳設定與 4 步驟教學 -->
+        <div id="settingsPanelTelegram" class="settings-tab-panel hidden" role="tabpanel" aria-labelledby="settingsTabTelegram" data-testid="settings-panel-telegram">
           <div class="tg-intro-row">
             <p class="tg-desc">
               設定你個人的 Telegram Bot 後，即可直接把單張便箋的文字、待辦清單與圖片轉傳至你的 Telegram（不打包 ZIP）。憑證僅留存於本機，絕不寫入備份檔。
             </p>
             <button id="tgOpenGuideInlineBtn" type="button" class="tg-inline-link-btn" data-testid="tg-open-guide-btn">
-              第一次設定？看 4 步驟教學 →
+              第一次設定？展開 4 步驟申請教學 ↓
             </button>
           </div>
 
@@ -452,90 +554,113 @@
             <div id="tgDetectedChats" class="tg-detected-chats hidden" aria-label="偵測到的對話清單"></div>
           </div>
 
-          <label class="form-checkbox-row">
-            <input id="tgRememberInput" type="checkbox">
-            <span>記住在這台瀏覽器（僅建議私人裝置勾選；不勾選則關閉分頁自動清除）</span>
-          </label>
+          <div class="tg-storage-options" aria-label="Telegram 憑證保存方式">
+            <label class="form-checkbox-row">
+              <input id="tgRememberInput" type="checkbox">
+              <span>記住在這台瀏覽器（僅建議私人裝置勾選；不勾選則關閉分頁自動清除）</span>
+            </label>
+
+            <div id="folderSyncTgRow" class="folder-tg-sync-row">
+              <label class="form-checkbox-row folder-tg-sync-label">
+                <input id="folderSyncTgCheckbox" type="checkbox" data-testid="folder-sync-tg-checkbox">
+                <span>一併於本機資料夾保存／載回 Telegram 設定（獨立檔 <code>tg-settings.local.json</code>，不含於 ZIP 備份；僅供本機私人資料夾使用）</span>
+              </label>
+              <div id="folderSyncTgHint" class="folder-tg-sync-hint hidden">
+                <span>尚未連結本機資料夾，請先綁定後即可啟用。</span>
+                <button id="tgGoToFolderTabBtn" type="button" class="tg-inline-link-btn" data-testid="tg-goto-folder-tab-btn">
+                  前往「📂 資料與備份」設定 →
+                </button>
+              </div>
+            </div>
+          </div>
 
           <p id="tgStatusMsg" class="tg-status-msg" aria-live="polite"></p>
-        </div>
 
-        <div id="tgPanelGuide" class="tg-tab-panel tg-guide-panel hidden" role="tabpanel" aria-labelledby="tgTabGuide" data-testid="tg-panel-guide">
-          <ol class="tg-guide-steps">
-            <li class="tg-guide-step">
-              <span class="tg-step-num" aria-hidden="true">1</span>
-              <div class="tg-step-content">
-                <h3 class="tg-step-title">向 <code class="tg-code">@BotFather</code> 建立個人機器人（取得 Bot Token）</h3>
-                <p class="tg-step-text">
-                  打開 Telegram 搜尋 <code class="tg-code">@BotFather</code>（認明藍色官方認證勾勾），進入對話並傳送 <code class="tg-code">/newbot</code>。依序輸入<strong>顯示名稱</strong>（如「我的便箋轉傳」）與以 <code class="tg-code">bot</code> 結尾的<strong>帳號</strong>（如 <code class="tg-code">my_notes_2026_bot</code>），建立後複製回覆中的 <strong>HTTP API token</strong>（格式如 <code class="tg-code">123456789:AAH...</code>）。
-                </p>
-              </div>
-            </li>
+          <details id="tgGuideDetails" class="tg-guide-details" data-testid="tg-panel-guide">
+            <summary class="tg-guide-summary">📖 申請與設定教學（4 步驟＋常見排除）</summary>
+            <div class="tg-guide-content">
+              <ol class="tg-guide-steps">
+                <li class="tg-guide-step">
+                  <span class="tg-step-num" aria-hidden="true">1</span>
+                  <div class="tg-step-content">
+                    <h3 class="tg-step-title">向 <code class="tg-code">@BotFather</code> 建立個人機器人（取得 Bot Token）</h3>
+                    <p class="tg-step-text">
+                      打開 Telegram 搜尋 <code class="tg-code">@BotFather</code>（認明藍色官方認證勾勾），進入對話並傳送 <code class="tg-code">/newbot</code>。依序輸入<strong>顯示名稱</strong>（如「我的便箋轉傳」）與以 <code class="tg-code">bot</code> 結尾的<strong>帳號</strong>（如 <code class="tg-code">my_notes_2026_bot</code>），建立後複製回覆中的 <strong>HTTP API token</strong>（格式如 <code class="tg-code">123456789:AAH...</code>）。
+                    </p>
+                  </div>
+                </li>
 
-            <li class="tg-guide-step">
-              <span class="tg-step-num" aria-hidden="true">2</span>
-              <div class="tg-step-content">
-                <h3 class="tg-step-title">先跟自己的機器人按 Start（必做）</h3>
-                <p class="tg-step-text">
-                  點擊 <code class="tg-code">@BotFather</code> 給你的機器人連結（<code class="tg-code">t.me/你的機器人帳號</code>）進入聊天室，按 <strong>Start（開始）</strong>並隨意發送一則訊息（例如 <code class="tg-code">hi</code>）。
-                </p>
-                <p class="tg-step-callout">
-                  ⚠ 沒先傳過訊息給機器人，Telegram 會阻擋機器人主動傳訊，並回報 <code class="tg-code">chat not found</code>。
-                </p>
-              </div>
-            </li>
+                <li class="tg-guide-step">
+                  <span class="tg-step-num" aria-hidden="true">2</span>
+                  <div class="tg-step-content">
+                    <h3 class="tg-step-title">先跟自己的機器人按 Start（必做）</h3>
+                    <p class="tg-step-text">
+                      點擊 <code class="tg-code">@BotFather</code> 給你的機器人連結（<code class="tg-code">t.me/你的機器人帳號</code>）進入聊天室，按 <strong>Start（開始）</strong>並隨意發送一則訊息（例如 <code class="tg-code">hi</code>）。
+                    </p>
+                    <p class="tg-step-callout">
+                      ⚠ 沒先傳過訊息給機器人，Telegram 會阻擋機器人主動傳訊，並回報 <code class="tg-code">chat not found</code>。
+                    </p>
+                  </div>
+                </li>
 
-            <li class="tg-guide-step">
-              <span class="tg-step-num" aria-hidden="true">3</span>
-              <div class="tg-step-content">
-                <h3 class="tg-step-title">取得目標 Chat ID（個人對話或私人頻道）</h3>
+                <li class="tg-guide-step">
+                  <span class="tg-step-num" aria-hidden="true">3</span>
+                  <div class="tg-step-content">
+                    <h3 class="tg-step-title">取得目標 Chat ID（個人對話或私人頻道）</h3>
+                    <ul class="tg-step-sublist">
+                      <li>
+                        <strong>最省事（推薦）：直接點「🔍 自動抓取」</strong>：
+                        完成步驟 2（對自己的機器人傳送過訊息）後，於上方欄位貼入 Bot Token，直接點目標 Chat ID 旁的<strong>「🔍 自動抓取」</strong>就會自動帶入；若同時偵測到個人對話與群組，點選下方項目即可切換。
+                      </li>
+                      <li>
+                        <strong>手動方式 A：直接用瀏覽器查詢（不需加第三方機器人）</strong>：
+                        完成步驟 2 後，另開瀏覽器新分頁，於網址列輸入 <code class="tg-code">api.telegram.org/bot你的Token/getUpdates</code>（注意 <code class="tg-code">bot</code> 後面<strong>不要加空格</strong>，直接緊接貼上 Token）。在回傳內容中找到 <code class="tg-code">"chat":{"id": 數字}</code>，該純數字（如 <code class="tg-code">987654321</code>）即為你的個人 Chat ID。
+                      </li>
+                      <li>
+                        <strong>如果顯示沒有對話或 <code class="tg-code">{"ok":true,"result":[]}</code></strong>：
+                        先切回自己的機器人聊天室<strong>再傳一則新訊息</strong>（如 <code class="tg-code">123</code>）並立刻重試「🔍 自動抓取」或對瀏覽器按 <strong>F5 重新整理</strong>；若仍為空，先點「測試連線」或將瀏覽器網址結尾改為 <code class="tg-code">getMe</code> 核對 <code class="tg-code">"username"</code> 是否跟你剛才發訊的機器人完全一致。
+                      </li>
+                      <li>
+                        <strong>手動方式 B：向 <code class="tg-code">@userinfobot</code> 查詢（備用）</strong>：
+                        在 Telegram 搜尋 <code class="tg-code">@userinfobot</code>，務必核對名稱下方灰色帳號小字<strong>一字不差完全等於 <code class="tg-code">@userinfobot</code></strong>（避開多底線／數字的山寨帳號），按 Start 即可看到你的 <code class="tg-code">Id</code> 數字。
+                      </li>
+                      <li>
+                        <strong>傳到私人頻道／群組</strong>：將機器人加入該頻道或群組並設為<strong>管理員</strong>（具發佈訊息權限），先發一則訊息後再點「🔍 自動抓取」或以 <code class="tg-code">getUpdates</code> 查出群組對應的<strong>負數 ID</strong>（群組常見為負數、頻道／超級群組以 <code class="tg-code">-100</code> 開頭，如 <code class="tg-code">-1001234567890</code>）。
+                      </li>
+                    </ul>
+                  </div>
+                </li>
+
+                <li class="tg-guide-step">
+                  <span class="tg-step-num" aria-hidden="true">4</span>
+                  <div class="tg-step-content">
+                    <h3 class="tg-step-title">測試連線並開始轉傳</h3>
+                    <p class="tg-step-text">
+                      於上方欄位貼入 Bot Token 與 Chat ID，先點<strong>「測試連線」</strong>確認顯示你的機器人名稱，再按<strong>「儲存設定」</strong>。之後點任一張便箋的<strong>「✈ 傳送」</strong>即可直接送出文字、待辦清單與圖片。
+                    </p>
+                  </div>
+                </li>
+              </ol>
+
+              <section class="tg-guide-faq" aria-label="隱私安全與常見問題">
+                <h3 class="tg-faq-title">🔒 隱私安全與常見排除</h3>
                 <ul class="tg-step-sublist">
-                  <li>
-                    <strong>最省事（推薦）：直接點「🔍 自動抓取」</strong>：
-                    完成步驟 2（對自己的機器人傳送過訊息）後，切回「⚙ 連線設定」貼入 Bot Token，直接點目標 Chat ID 旁的<strong>「🔍 自動抓取」</strong>就會自動帶入；若同時偵測到個人對話與群組，點選下方項目即可切換。
-                  </li>
-                  <li>
-                    <strong>手動方式 A：直接用瀏覽器查詢（不需加第三方機器人）</strong>：
-                    完成步驟 2 後，另開瀏覽器新分頁，於網址列輸入 <code class="tg-code">api.telegram.org/bot你的Token/getUpdates</code>（注意 <code class="tg-code">bot</code> 後面<strong>不要加空格</strong>，直接緊接貼上 Token）。在回傳內容中找到 <code class="tg-code">"chat":{"id": 數字}</code>，該純數字（如 <code class="tg-code">987654321</code>）即為你的個人 Chat ID。
-                  </li>
-                  <li>
-                    <strong>如果顯示沒有對話或 <code class="tg-code">{"ok":true,"result":[]}</code></strong>：
-                    先切回自己的機器人聊天室<strong>再傳一則新訊息</strong>（如 <code class="tg-code">123</code>）並立刻重試「🔍 自動抓取」或對瀏覽器按 <strong>F5 重新整理</strong>；若仍為空，先點「測試連線」或將瀏覽器網址結尾改為 <code class="tg-code">getMe</code> 核對 <code class="tg-code">"username"</code> 是否跟你剛才發訊的機器人完全一致。
-                  </li>
-                  <li>
-                    <strong>手動方式 B：向 <code class="tg-code">@userinfobot</code> 查詢（備用）</strong>：
-                    在 Telegram 搜尋 <code class="tg-code">@userinfobot</code>，務必核對名稱下方灰色帳號小字<strong>一字不差完全等於 <code class="tg-code">@userinfobot</code></strong>（避開多底線／數字的山寨帳號），按 Start 即可看到你的 <code class="tg-code">Id</code> 數字。
-                  </li>
-                  <li>
-                    <strong>傳到私人頻道／群組</strong>：將機器人加入該頻道或群組並設為<strong>管理員</strong>（具發佈訊息權限），先發一則訊息後再點「🔍 自動抓取」或以 <code class="tg-code">getUpdates</code> 查出群組對應的<strong>負數 ID</strong>（群組常見為負數、頻道／超級群組以 <code class="tg-code">-100</code> 開頭，如 <code class="tg-code">-1001234567890</code>）。
-                  </li>
+                  <li><strong>本機隔離與安全提醒</strong>：憑證僅留存於本機，<strong>絕不寫入 ZIP 備份檔</strong>；公用電腦請勿勾選「記住在這台瀏覽器」。若 Bot Token 不慎外洩（例如截圖露出網址列），可向 <code class="tg-code">@BotFather</code> 傳送 <code class="tg-code">/revoke</code> 立即換發新 Token（Chat ID 不受影響）。</li>
+                  <li><strong>圖片傳送規格</strong>：單張超過約 9.5 MB 會自動改傳縮圖；多圖超過 10 張會自動分批以相簿送出。</li>
+                  <li><strong>常見錯誤</strong>：<code class="tg-code">Unauthorized</code> 請重新核對 Token 是否複製完整；<code class="tg-code">chat not found</code> 請確認已執行步驟 2 並核對 Chat ID；無法連線請檢查目前網路是否封鎖 <code class="tg-code">api.telegram.org</code>。</li>
                 </ul>
-              </div>
-            </li>
-
-            <li class="tg-guide-step">
-              <span class="tg-step-num" aria-hidden="true">4</span>
-              <div class="tg-step-content">
-                <h3 class="tg-step-title">測試連線並開始轉傳</h3>
-                <p class="tg-step-text">
-                  切回「⚙ 連線設定」貼入 Bot Token 與 Chat ID，先點<strong>「測試連線」</strong>確認顯示你的機器人名稱，再按<strong>「儲存設定」</strong>。之後點任一張便箋的<strong>「✈ 傳送」</strong>即可直接送出文字、待辦清單與圖片。
-                </p>
-              </div>
-            </li>
-          </ol>
-
-          <section class="tg-guide-faq" aria-label="隱私安全與常見問題">
-            <h3 class="tg-faq-title">🔒 隱私安全與常見排除</h3>
-            <ul class="tg-step-sublist">
-              <li><strong>本機隔離與安全提醒</strong>：憑證僅留存於本機，<strong>絕不寫入 ZIP 備份檔</strong>；公用電腦請勿勾選「記住在這台瀏覽器」。若 Bot Token 不慎外洩（例如截圖露出網址列），可向 <code class="tg-code">@BotFather</code> 傳送 <code class="tg-code">/revoke</code> 立即換發新 Token（Chat ID 不受影響）。</li>
-              <li><strong>圖片傳送規格</strong>：單張超過約 9.5 MB 會自動改傳縮圖；多圖超過 10 張會自動分批以相簿送出。</li>
-              <li><strong>常見錯誤</strong>：<code class="tg-code">Unauthorized</code> 請重新核對 Token 是否複製完整；<code class="tg-code">chat not found</code> 請確認已執行步驟 2 並核對 Chat ID；無法連線請檢查目前網路是否封鎖 <code class="tg-code">api.telegram.org</code>。</li>
-            </ul>
-          </section>
+              </section>
+            </div>
+          </details>
         </div>
       </div>
 
-      <div id="tgSettingsFooter" class="modal-footer import-footer">
+      <div id="settingsDataFooter" class="modal-footer import-footer">
+        <span class="folder-footer-hint">支援電腦版 Chrome／Edge（HTTPS／localhost）</span>
+        <button id="settingsCloseFooterBtn" type="button" class="btn btn-ghost">關閉</button>
+      </div>
+
+      <div id="settingsTgFooter" class="modal-footer import-footer hidden">
         <div class="composer-tools">
           <button id="tgTestBtn" type="button" class="btn btn-secondary">測試連線</button>
           <button id="tgClearBtn" type="button" class="btn btn-danger-ghost">清除設定</button>
@@ -544,113 +669,6 @@
           <button id="tgCancelBtn" type="button" class="btn btn-ghost">取消</button>
           <button id="tgSaveBtn" type="button" class="btn btn-primary" data-testid="tg-save-btn">儲存設定</button>
         </div>
-      </div>
-
-      <div id="tgGuideFooter" class="modal-footer import-footer hidden">
-        <button id="tgBackToSettingsBtn" type="button" class="btn btn-primary" data-testid="tg-back-to-settings-btn">
-          ← 回到連線設定填寫
-        </button>
-        <button id="tgGuideCloseBtn" type="button" class="btn btn-ghost">關閉</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 本機資料夾自動同步彈窗 -->
-  <div id="folderSyncModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="folderSyncModalTitle" data-testid="folder-sync-modal">
-    <div class="modal-card folder-sync-dialog">
-      <div class="modal-header">
-        <h2 id="folderSyncModalTitle" class="modal-title">📂 本機資料夾自動同步</h2>
-        <button id="folderSyncCloseBtn" type="button" class="icon-btn" aria-label="關閉本機資料夾設定">✕</button>
-      </div>
-
-      <div class="modal-body">
-        <p class="folder-sync-intro">
-          將便箋與圖片直接落盤到你的本機硬碟或隨身碟，即使瀏覽器清空網站資料或更新版本，只要重新連結同一個資料夾即可完整載回。全程 100% 離線，不經外部伺服器。
-        </p>
-
-        <section class="folder-status-card" aria-label="目前儲存與同步狀態">
-          <div class="folder-status-row">
-            <span class="folder-status-label">資料夾同步</span>
-            <strong id="folderSyncStatePill" class="folder-status-value">尚未連結</strong>
-          </div>
-          <div class="folder-status-row">
-            <span class="folder-status-label">目前資料夾</span>
-            <span id="folderSyncFolderName" class="folder-status-value">—</span>
-          </div>
-          <div class="folder-status-row">
-            <span class="folder-status-label">路徑模式</span>
-            <span id="folderSyncModeLabel" class="folder-status-value">—</span>
-          </div>
-          <div class="folder-status-row">
-            <span class="folder-status-label">上次同步</span>
-            <span id="folderSyncLastTime" class="folder-status-value">尚未同步</span>
-          </div>
-          <div class="folder-status-row">
-            <span class="folder-status-label">瀏覽器持久儲存</span>
-            <span id="folderPersistState" class="folder-status-value">檢查中…</span>
-          </div>
-        </section>
-
-        <p id="folderSyncUnsupportedBox" class="import-warning hidden"></p>
-
-        <section id="folderSyncPathChoices" class="folder-path-section" aria-label="選擇本機同步路徑">
-          <h3 class="folder-section-title">選擇同步位置（預設或自選）</h3>
-          <div class="folder-path-grid">
-            <div class="folder-path-option">
-              <div class="folder-path-head">
-                <strong class="folder-path-title">預設位置（文件資料夾）</strong>
-                <span class="folder-path-badge">僅有 C 槽推薦</span>
-              </div>
-              <p class="folder-path-desc">
-                預設開啟 Windows「文件」目錄，請在裡面新建或選取專屬子資料夾（例如 <code>本機便箋資料</code>），避免直接選取整個文件根目錄。
-              </p>
-              <button id="folderPickDefaultBtn" type="button" class="btn btn-primary" data-testid="folder-pick-default-btn">
-                📁 選取預設位置（文件）
-              </button>
-            </div>
-
-            <div class="folder-path-option">
-              <div class="folder-path-head">
-                <strong class="folder-path-title">自選其他路徑</strong>
-                <span class="folder-path-badge folder-path-badge-alt">D 槽／隨身碟</span>
-              </div>
-              <p class="folder-path-desc">
-                自由切換至 D 槽、桌面、加密隨身碟或私人電腦的同步目錄；請勿選在公開 Git 專案資料夾內，避免誤推敏感資料。
-              </p>
-              <button id="folderPickCustomBtn" type="button" class="btn btn-secondary" data-testid="folder-pick-custom-btn">
-                📂 自選其他資料夾…
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <label id="folderSyncTgRow" class="form-checkbox-row folder-tg-sync-row">
-          <input id="folderSyncTgCheckbox" type="checkbox" data-testid="folder-sync-tg-checkbox">
-          <span>一併於本機資料夾保存／載回 Telegram 設定（獨立檔 <code>tg-settings.local.json</code>，不含於 ZIP 備份；僅供本機私人資料夾使用）</span>
-        </label>
-
-        <div id="folderSyncActiveActions" class="folder-active-actions hidden">
-          <button id="folderReconnectBtn" type="button" class="btn btn-primary hidden" data-testid="folder-reconnect-btn">
-            🔄 恢復連結並同步
-          </button>
-          <button id="folderSyncNowBtn" type="button" class="btn btn-secondary hidden" data-testid="folder-sync-now-btn">
-            🔄 立即雙向同步
-          </button>
-          <button id="folderDisconnectBtn" type="button" class="btn btn-danger-ghost" data-testid="folder-disconnect-btn">
-            解除資料夾連結（不刪硬碟檔案）
-          </button>
-        </div>
-
-        <p id="folderSyncStatusMsg" class="tg-status-msg" aria-live="polite"></p>
-
-        <p class="import-note">
-          安全與合併說明：首次連結或恢復授權時會自動採安全合併（以較新更新時間為準，保留兩邊不覆蓋；若瀏覽器已被清空為 0 則，會自動載回硬碟資料夾內所有便箋與圖片）。他人開啟相同網址僅能存取其本機瀏覽器，無法存取你的硬碟資料。
-        </p>
-      </div>
-
-      <div class="modal-footer import-footer">
-        <span class="folder-footer-hint">支援電腦版 Chrome／Edge（HTTPS／localhost）</span>
-        <button id="folderSyncCloseFooterBtn" type="button" class="btn btn-ghost">關閉</button>
       </div>
     </div>
   </div>
