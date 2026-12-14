@@ -12,6 +12,7 @@
   const NOTES_FILENAME = 'notes.json';
   const IMAGES_DIRNAME = 'images';
   const README_FILENAME = 'README.txt';
+  const TG_SETTINGS_FILENAME = 'tg-settings.local.json';
   const HANDLE_META_KEY = 'folderSyncHandle';
   const INFO_META_KEY = 'folderSyncInfo';
 
@@ -19,6 +20,7 @@
     '這是「本機便箋手帳」的自動同步資料夾。',
     '- notes.json：保存所有便箋文字、標籤、清單與排序（UTF-8 JSON）。',
     '- images/：保存便箋原始圖片檔案。',
+    '- tg-settings.local.json（選配）：若勾選同步 Telegram 設定，憑證將獨立存於此檔，絕不寫入 ZIP 備份。',
     '提醒：請勿手動編輯 notes.json，避免格式毀損；如需搬移至其他電腦，請複製整個資料夾即可。',
     ''
   ].join('\r\n');
@@ -451,9 +453,92 @@
     };
   }
 
+  async function readTelegramSettingsFromFolder(dirHandle) {
+    const rawText = await readTextFileIfExists(dirHandle, TG_SETTINGS_FILENAME);
+    if (!rawText || !rawText.trim()) return null;
+    try {
+      const parsed = JSON.parse(rawText);
+      if (!parsed || typeof parsed !== 'object') return null;
+      const botToken = typeof parsed.botToken === 'string' ? parsed.botToken.trim() : '';
+      const chatId = typeof parsed.chatId === 'string' ? parsed.chatId.trim() : '';
+      if (!botToken || !chatId) return null;
+      return {
+        botToken,
+        chatId,
+        updatedAt: Number(parsed.updatedAt) || 0
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async function writeTelegramSettingsToFolder(dirHandle, settings) {
+    const botToken = settings && typeof settings.botToken === 'string' ? settings.botToken.trim() : '';
+    const chatId = settings && typeof settings.chatId === 'string' ? settings.chatId.trim() : '';
+    if (!botToken || !chatId) {
+      return removeTelegramSettingsFromFolder(dirHandle);
+    }
+    const payload = {
+      app: CONFIG.APP_ID,
+      schemaVersion: CONFIG.SCHEMA_VERSION,
+      updatedAt: Date.now(),
+      botToken,
+      chatId
+    };
+    await writeFileAtomically(dirHandle, TG_SETTINGS_FILENAME, JSON.stringify(payload, null, 2));
+    return { written: true };
+  }
+
+  async function removeTelegramSettingsFromFolder(dirHandle) {
+    if (!dirHandle || typeof dirHandle.removeEntry !== 'function') {
+      return { removed: false };
+    }
+    try {
+      await dirHandle.removeEntry(TG_SETTINGS_FILENAME);
+      return { removed: true };
+    } catch (err) {
+      if (err && (err.name === 'NotFoundError' || err.code === 'ENOENT')) {
+        return { removed: false };
+      }
+      throw err;
+    }
+  }
+
+  async function syncTelegramSettingsWithFolder(dirHandle, telegramApi, options) {
+    const opts = options && typeof options === 'object' ? options : {};
+    const allowWrite = Boolean(opts.allowWrite);
+    if (!dirHandle || !telegramApi) {
+      return { action: 'none', hasFolderFile: false };
+    }
+
+    const local = typeof telegramApi.getSettings === 'function' ? telegramApi.getSettings() : null;
+    const hasLocal = Boolean(local && local.botToken && local.chatId);
+    const folder = await readTelegramSettingsFromFolder(dirHandle);
+    const hasFolder = Boolean(folder && folder.botToken && folder.chatId);
+
+    if (!hasLocal && hasFolder) {
+      if (typeof telegramApi.saveSettings === 'function') {
+        telegramApi.saveSettings({
+          botToken: folder.botToken,
+          chatId: folder.chatId,
+          remember: true
+        });
+      }
+      return { action: 'restored', hasFolderFile: true };
+    }
+
+    if (allowWrite && hasLocal) {
+      await writeTelegramSettingsToFolder(dirHandle, local);
+      return { action: 'written', hasFolderFile: true };
+    }
+
+    return { action: 'none', hasFolderFile: hasFolder };
+  }
+
   const API = {
     NOTES_FILENAME,
     IMAGES_DIRNAME,
+    TG_SETTINGS_FILENAME,
     HANDLE_META_KEY,
     INFO_META_KEY,
     getSupportInfo,
@@ -466,7 +551,11 @@
     loadStoredFolderMeta,
     clearStoredFolderMeta,
     writeSnapshotToFolder,
-    syncFolderBidirectional
+    syncFolderBidirectional,
+    readTelegramSettingsFromFolder,
+    writeTelegramSettingsToFolder,
+    removeTelegramSettingsFromFolder,
+    syncTelegramSettingsWithFolder
   };
 
   if (typeof module !== 'undefined' && module.exports) {

@@ -803,3 +803,35 @@ test('本機資料夾同步：寫入硬碟、瀏覽器清空後一鍵還原、�
   assert.equal(dir._dirs.get('images')._files.has('img_case1.png'), false);
   assert.equal(dir._dirs.get('images')._files.has('user_keep_me.png'), true);
 });
+
+test('本機資料夾獨立檔 tg-settings.local.json：選配寫入、清空瀏覽器後自動載回與清除', async () => {
+  const dir = createMemoryDirHandle('本機便箋資料');
+  let memSettings = { botToken: '999:SECRET_TOKEN', chatId: '123456', remember: true };
+  const fakeTg = {
+    getSettings: () => ({ ...memSettings }),
+    saveSettings: (next) => { memSettings = { ...next }; return memSettings; }
+  };
+
+  // 1) 未啟用 allowWrite 且資料夾無檔時不寫入
+  const resOff = await FOLDER_SYNC.syncTelegramSettingsWithFolder(dir, fakeTg, { allowWrite: false });
+  assert.equal(resOff.action, 'none');
+  assert.equal(dir._files.has('tg-settings.local.json'), false);
+
+  // 2) 啟用 allowWrite 後寫入獨立檔 tg-settings.local.json
+  const resWrite = await FOLDER_SYNC.syncTelegramSettingsWithFolder(dir, fakeTg, { allowWrite: true });
+  assert.equal(resWrite.action, 'written');
+  assert.equal(dir._files.has('tg-settings.local.json'), true);
+
+  // 3) 模擬瀏覽器被清空（無 TG 設定），重新連結資料夾即自動載回
+  memSettings = { botToken: '', chatId: '', remember: false };
+  const resRestore = await FOLDER_SYNC.syncTelegramSettingsWithFolder(dir, fakeTg, { allowWrite: false });
+  assert.equal(resRestore.action, 'restored');
+  assert.equal(memSettings.botToken, '999:SECRET_TOKEN');
+  assert.equal(memSettings.chatId, '123456');
+  assert.equal(memSettings.remember, true);
+
+  // 4) 清除設定時移除獨立檔
+  const resRemove = await FOLDER_SYNC.removeTelegramSettingsFromFolder(dir);
+  assert.equal(resRemove.removed, true);
+  assert.equal(dir._files.has('tg-settings.local.json'), false);
+});

@@ -92,6 +92,7 @@
       handle: null,
       folderName: '',
       preset: 'default',
+      syncTelegram: false,
       status: 'unlinked', // 'unlinked' | 'needs_permission' | 'syncing' | 'synced' | 'error'
       initialSynced: false,
       lastSyncedAt: 0,
@@ -2498,9 +2499,25 @@
     }
 
     TELEGRAM.saveSettings({ botToken, chatId, remember });
+    if (
+      remember &&
+      FOLDER_SYNC &&
+      state.folderSync.handle &&
+      state.folderSync.syncTelegram &&
+      (state.folderSync.status === 'synced' || state.folderSync.status === 'syncing')
+    ) {
+      FOLDER_SYNC.writeTelegramSettingsToFolder(state.folderSync.handle, { botToken, chatId }).catch(() => {});
+    }
     const pendingId = state.pendingTelegramNoteId;
     closeTelegramModal();
-    showToast(remember ? '已儲存 Telegram 設定（本機記憶）' : '已套用 Telegram 設定（僅本次分頁有效）', 'success');
+    showToast(
+      remember
+        ? (state.folderSync.syncTelegram && state.folderSync.status === 'synced'
+            ? '已儲存 Telegram 設定並同步至 tg-settings.local.json'
+            : '已儲存 Telegram 設定（本機記憶）')
+        : '已套用 Telegram 設定（僅本次分頁有效）',
+      'success'
+    );
 
     if (pendingId) {
       await handleSendNoteToTelegram(pendingId);
@@ -2509,6 +2526,14 @@
 
   function handleTelegramClear() {
     TELEGRAM.clearSettings();
+    if (
+      FOLDER_SYNC &&
+      state.folderSync.handle &&
+      state.folderSync.syncTelegram &&
+      (state.folderSync.status === 'synced' || state.folderSync.status === 'syncing')
+    ) {
+      FOLDER_SYNC.removeTelegramSettingsFromFolder(state.folderSync.handle).catch(() => {});
+    }
     $('tgBotTokenInput').value = '';
     $('tgChatIdInput').value = '';
     $('tgRememberInput').checked = false;
@@ -2920,6 +2945,8 @@
     const persistEl = $('folderPersistState');
     const unsupportedBox = $('folderSyncUnsupportedBox');
     const pathChoices = $('folderSyncPathChoices');
+    const tgRow = $('folderSyncTgRow');
+    const tgCheckbox = $('folderSyncTgCheckbox');
     const activeActions = $('folderSyncActiveActions');
     const reconnectBtn = $('folderReconnectBtn');
     const syncNowBtn = $('folderSyncNowBtn');
@@ -2976,6 +3003,12 @@
     }
     if (pathChoices) {
       pathChoices.classList.toggle('hidden', !fs.supported);
+    }
+    if (tgRow) {
+      tgRow.classList.toggle('hidden', !fs.supported);
+    }
+    if (tgCheckbox) {
+      tgCheckbox.checked = Boolean(fs.syncTelegram);
     }
     const hasHandle = Boolean(fs.supported && fs.handle);
     if (activeActions) {
@@ -3039,6 +3072,12 @@
       await flushPendingDraftsBeforeFolderSync();
       const metaBefore = await state.db.getBackupMeta();
       const result = await FOLDER_SYNC.syncFolderBidirectional(fs.handle, state.db, IMAGES);
+      const tgResult = await FOLDER_SYNC.syncTelegramSettingsWithFolder(fs.handle, TELEGRAM, {
+        allowWrite: fs.syncTelegram
+      });
+      if (tgResult.action === 'restored') {
+        fs.syncTelegram = true;
+      }
 
       fs.status = 'synced';
       fs.initialSynced = true;
@@ -3049,6 +3088,7 @@
       await FOLDER_SYNC.saveStoredFolderMeta(state.db, fs.handle, {
         name: fs.folderName,
         preset: fs.preset,
+        syncTelegram: fs.syncTelegram,
         lastSyncedAt: fs.lastSyncedAt
       });
 
@@ -3069,6 +3109,8 @@
       if (result.importedImages > 0) parts.push('還原 ' + result.importedImages + ' 張圖片');
       if (result.repairedImages > 0) parts.push('補回 ' + result.repairedImages + ' 張缺圖');
       if (result.writtenImages > 0) parts.push('寫入 ' + result.writtenImages + ' 張圖片');
+      if (tgResult.action === 'restored') parts.push('已載回 TG 設定');
+      if (tgResult.action === 'written') parts.push('已同步 TG 設定');
       const detail = parts.length > 0 ? parts.join('、') : '共 ' + result.noteCount + ' 則便箋已對齊';
       const summaryMsg = '已同步「' + fs.folderName + '」：' + detail;
       setFolderSyncStatusMsg(summaryMsg, 'ok');
@@ -3136,6 +3178,7 @@
     fs.handle = null;
     fs.folderName = '';
     fs.preset = 'default';
+    fs.syncTelegram = false;
     fs.status = 'unlinked';
     fs.initialSynced = false;
     fs.lastSyncedAt = 0;
@@ -3184,6 +3227,7 @@
           await FOLDER_SYNC.saveStoredFolderMeta(state.db, fs.handle, {
             name: fs.folderName,
             preset: fs.preset,
+            syncTelegram: fs.syncTelegram,
             lastSyncedAt: fs.lastSyncedAt
           });
           if (!res.missingImages || res.missingImages.length === 0) {
@@ -3249,6 +3293,7 @@
         fs.handle = stored.handle;
         fs.folderName = (stored.info && stored.info.name) || stored.handle.name || '本機便箋資料';
         fs.preset = stored.info && stored.info.preset === 'custom' ? 'custom' : 'default';
+        fs.syncTelegram = Boolean(stored.info && stored.info.syncTelegram);
         fs.lastSyncedAt = Number(stored.info && stored.info.lastSyncedAt) || 0;
 
         const perm = await FOLDER_SYNC.queryDirectoryPermission(fs.handle);
@@ -3359,6 +3404,34 @@
     $('folderSyncCloseFooterBtn').addEventListener('click', closeFolderSyncModal);
     $('folderPickDefaultBtn').addEventListener('click', () => handlePickFolder('default'));
     $('folderPickCustomBtn').addEventListener('click', () => handlePickFolder('custom'));
+    $('folderSyncTgCheckbox').addEventListener('change', async (event) => {
+      const fs = state.folderSync;
+      fs.syncTelegram = Boolean(event.target.checked);
+      if (FOLDER_SYNC && fs.handle) {
+        await FOLDER_SYNC.saveStoredFolderMeta(state.db, fs.handle, {
+          name: fs.folderName,
+          preset: fs.preset,
+          syncTelegram: fs.syncTelegram,
+          lastSyncedAt: fs.lastSyncedAt
+        });
+      }
+      if (fs.syncTelegram && fs.handle && fs.status === 'synced') {
+        try {
+          const tgRes = await FOLDER_SYNC.syncTelegramSettingsWithFolder(fs.handle, TELEGRAM, { allowWrite: true });
+          if (tgRes.action === 'written') {
+            setFolderSyncStatusMsg('已將 Telegram 設定寫入獨立檔 tg-settings.local.json。', 'ok');
+          } else if (tgRes.action === 'restored') {
+            setFolderSyncStatusMsg('已從 tg-settings.local.json 載回 Telegram 設定。', 'ok');
+          } else {
+            setFolderSyncStatusMsg('已啟用同步：待於「✈ TG 設定」儲存後即會寫入 tg-settings.local.json。', 'ok');
+          }
+        } catch (err) {
+          setFolderSyncStatusMsg(err && err.message ? err.message : '寫入 tg-settings.local.json 失敗', 'error');
+        }
+      } else if (!fs.syncTelegram) {
+        setFolderSyncStatusMsg('已停止同步 Telegram 設定（不會刪除硬碟既有檔案）。', '');
+      }
+    });
     $('folderReconnectBtn').addEventListener('click', handleReconnectFolder);
     $('folderSyncNowBtn').addEventListener('click', () => performFolderBidirectionalSync({ silent: false }));
     $('folderDisconnectBtn').addEventListener('click', handleDisconnectFolder);

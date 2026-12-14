@@ -1579,6 +1579,23 @@ body.is-dragging-note .composer-dock .composer-card {
   margin-bottom: 10px;
 }
 
+.folder-tg-sync-row {
+  padding: 10px 12px;
+  margin: 0 0 12px;
+  border-radius: var(--series-radius-md);
+  border: var(--series-border-w-subtle) solid var(--series-border-strong);
+  background: var(--series-bg-surface);
+  line-height: 1.5;
+}
+
+.folder-tg-sync-row code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--series-bg-surface-warm);
+  color: var(--series-ink);
+  font-size: 0.82rem;
+}
+
 .folder-footer-hint {
   font-size: 0.8rem;
   color: var(--series-muted);
