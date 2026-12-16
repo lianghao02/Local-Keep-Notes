@@ -1445,37 +1445,50 @@
       otherSection.classList.add('hidden');
       emptyState.classList.remove('hidden');
       const emptyRestoreBtn = $('emptyFolderRestoreBtn');
+      const emptyPickDefaultBtn = $('emptyPickDefaultBtn');
+      const emptyPickCustomBtn = $('emptyPickCustomBtn');
+      const hideEmptyFolderBtns = () => {
+        if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
+        if (emptyPickDefaultBtn) emptyPickDefaultBtn.classList.add('hidden');
+        if (emptyPickCustomBtn) emptyPickCustomBtn.classList.add('hidden');
+      };
       if (isTrashView && trashedTotal === 0) {
         $('emptyStateTitle').textContent = '垃圾桶目前是空的';
         $('emptyStateDesc').textContent = '刪除的便箋會先暫放在這裡，隨時可以復原。';
         $('clearFiltersBtn').classList.add('hidden');
-        if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
+        hideEmptyFolderBtns();
       } else if (isTrashView) {
         $('emptyStateTitle').textContent = '垃圾桶內找不到符合條件的便箋';
         $('emptyStateDesc').textContent =
           '垃圾桶目前共有 ' + trashedTotal + ' 則便箋，清除篩選條件後即可檢視全部。';
         $('clearFiltersBtn').classList.remove('hidden');
-        if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
+        hideEmptyFolderBtns();
       } else if (activeTotal === 0) {
         $('emptyStateTitle').textContent = '還沒有任何便箋';
         $('emptyStateDesc').textContent =
           state.folderSync.supported
-            ? '在下方輸入文字或貼上截圖即可開始紀錄；若先前有連結本機資料夾，也可直接一鍵載回硬碟備份。'
+            ? '在下方輸入文字或貼上截圖即可開始紀錄；若先前有同步到本機資料夾，直接點下方按鈕即可一鍵載回全部便箋、圖片與 TG 設定。'
             : '在下方輸入文字、貼上截圖或選擇圖片，便箋就會自動儲存在這個瀏覽器。';
         $('clearFiltersBtn').classList.add('hidden');
-        if (emptyRestoreBtn) {
-          emptyRestoreBtn.classList.toggle('hidden', !state.folderSync.supported);
-          if (state.folderSync.status === 'needs_permission' && state.folderSync.folderName) {
-            emptyRestoreBtn.textContent = '🔄 恢復連結並載回「' + state.folderSync.folderName + '」';
-          } else {
-            emptyRestoreBtn.textContent = '📂 從本機資料夾載回／綁定';
+        if (!state.folderSync.supported) {
+          hideEmptyFolderBtns();
+        } else if (state.folderSync.status === 'needs_permission' && state.folderSync.handle) {
+          if (emptyRestoreBtn) {
+            emptyRestoreBtn.classList.remove('hidden');
+            emptyRestoreBtn.textContent = '🔄 恢復連結並載回「' + (state.folderSync.folderName || '本機便箋資料') + '」';
           }
+          if (emptyPickDefaultBtn) emptyPickDefaultBtn.classList.add('hidden');
+          if (emptyPickCustomBtn) emptyPickCustomBtn.classList.add('hidden');
+        } else {
+          if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
+          if (emptyPickDefaultBtn) emptyPickDefaultBtn.classList.remove('hidden');
+          if (emptyPickCustomBtn) emptyPickCustomBtn.classList.remove('hidden');
         }
       } else {
         $('emptyStateTitle').textContent = '找不到符合條件的便箋';
         $('emptyStateDesc').textContent = '試試看調整搜尋關鍵字、標籤或紙色篩選條件。';
         $('clearFiltersBtn').classList.remove('hidden');
-        if (emptyRestoreBtn) emptyRestoreBtn.classList.add('hidden');
+        hideEmptyFolderBtns();
       }
       hydrateVisibleCardThumbs([], seq);
       return;
@@ -3483,6 +3496,8 @@
         openFolderSyncModal();
       }
     });
+    $('emptyPickDefaultBtn').addEventListener('click', () => handlePickFolder('default'));
+    $('emptyPickCustomBtn').addEventListener('click', () => handlePickFolder('custom'));
 
     // 手動 ZIP 備份與還原按鈕
     $('exportBackupBtn').addEventListener('click', handleExportBackup);

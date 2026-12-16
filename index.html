@@ -8,8 +8,8 @@
   <meta name="description" content="100% 本機離線圖文便箋手帳，支援剪貼簿貼圖、縮圖網格、大圖燈箱與 ZIP 完整備份">
   <title>本機便箋手帳</title>
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
-  <link rel="stylesheet" href="css/tokens.css">
-  <link rel="stylesheet" href="css/app.css">
+  <link rel="stylesheet" href="css/tokens.css?v=1.3.1">
+  <link rel="stylesheet" href="css/app.css?v=1.3.1">
 </head>
 <body>
   <!-- 頂部工具列 -->
@@ -140,8 +140,14 @@
             在下方輸入文字、貼上截圖或選擇圖片，便箋就會自動儲存在這個瀏覽器。
           </p>
           <div class="empty-actions">
-            <button id="emptyFolderRestoreBtn" type="button" class="btn btn-secondary hidden" data-testid="empty-folder-restore-btn">
-              📂 從本機資料夾載回／綁定
+            <button id="emptyFolderRestoreBtn" type="button" class="btn btn-primary hidden" data-testid="empty-folder-restore-btn">
+              🔄 恢復連結並載回資料夾
+            </button>
+            <button id="emptyPickDefaultBtn" type="button" class="btn btn-primary hidden" data-testid="empty-pick-default-btn">
+              📁 從文件載入資料夾
+            </button>
+            <button id="emptyPickCustomBtn" type="button" class="btn btn-secondary hidden" data-testid="empty-pick-custom-btn">
+              📂 自選資料夾載入…
             </button>
             <button id="clearFiltersBtn" type="button" class="btn btn-secondary hidden">清除全部篩選條件</button>
           </div>
@@ -720,16 +726,16 @@
   <!-- 輕量提示吐司 -->
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
-  <!-- 固定順序載入本機腳本（完全相容 file:// 直開與離線 PWA） -->
-  <script src="vendor/jszip.min.js"></script>
-  <script src="js/config.js"></script>
-  <script src="js/domain.js"></script>
-  <script src="js/db.js"></script>
-  <script src="js/images.js"></script>
-  <script src="js/backup.js"></script>
-  <script src="js/folder-sync.js"></script>
-  <script src="js/telegram.js"></script>
-  <script src="js/lightbox.js"></script>
-  <script src="js/app.js"></script>
+  <!-- 固定順序載入本機腳本（完全相容 file:// 直開與離線 PWA；版本參數防快取混版） -->
+  <script src="vendor/jszip.min.js?v=1.3.1"></script>
+  <script src="js/config.js?v=1.3.1"></script>
+  <script src="js/domain.js?v=1.3.1"></script>
+  <script src="js/db.js?v=1.3.1"></script>
+  <script src="js/images.js?v=1.3.1"></script>
+  <script src="js/backup.js?v=1.3.1"></script>
+  <script src="js/folder-sync.js?v=1.3.1"></script>
+  <script src="js/telegram.js?v=1.3.1"></script>
+  <script src="js/lightbox.js?v=1.3.1"></script>
+  <script src="js/app.js?v=1.3.1"></script>
 </body>
 </html>

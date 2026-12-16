@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'local-keep-notes-';
-const CACHE_NAME = CACHE_PREFIX + 'v1.3.0';
+const CACHE_NAME = CACHE_PREFIX + 'v1.3.1';
 const ASSETS = [
   './',
   './index.html',
@@ -52,7 +52,10 @@ self.addEventListener('fetch', (event) => {
   event.respondWith((async () => {
     const cache = await caches.open(CACHE_NAME);
     try {
-      const response = await fetch(event.request);
+      const response = await fetch(new Request(event.request.url, {
+        cache: 'no-cache',
+        credentials: 'same-origin'
+      }));
       if (response.ok && response.type === 'basic') {
         await cache.put(url.href, response.clone()).catch(() => {});
       }
