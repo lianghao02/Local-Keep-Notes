@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'local-keep-notes-';
-const CACHE_NAME = CACHE_PREFIX + 'v1.3.1';
+const CACHE_NAME = CACHE_PREFIX + 'v1.3.2';
 const ASSETS = [
   './',
   './index.html',

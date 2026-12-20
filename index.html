@@ -8,8 +8,8 @@
   <meta name="description" content="100% 本機離線圖文便箋手帳，支援剪貼簿貼圖、縮圖網格、大圖燈箱與 ZIP 完整備份">
   <title>本機便箋手帳</title>
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
-  <link rel="stylesheet" href="css/tokens.css?v=1.3.1">
-  <link rel="stylesheet" href="css/app.css?v=1.3.1">
+  <link rel="stylesheet" href="css/tokens.css?v=1.3.2">
+  <link rel="stylesheet" href="css/app.css?v=1.3.2">
 </head>
 <body>
   <!-- 頂部工具列 -->
@@ -88,6 +88,10 @@
             <option value="manual">手動排列</option>
             <option value="recent">最近修改</option>
           </select>
+          <div id="viewModeSwitch" class="view-mode-switch" role="group" aria-label="檢視方式">
+            <button type="button" class="view-mode-btn is-active" data-view-mode="grid" aria-pressed="true" data-testid="view-mode-grid" title="卡片牆總覽">⊞ 卡片</button>
+            <button type="button" class="view-mode-btn" data-view-mode="columns" aria-pressed="false" data-testid="view-mode-columns" title="多欄直式並排直接編輯">▥ 並排</button>
+          </div>
           <div id="noteCountSummary" class="note-count-summary" aria-live="polite">共 0 則便箋</div>
           <div id="extraFilters" hidden>
             <div id="tagFilterList" class="filter-tags" role="group" aria-label="標籤篩選"></div>
@@ -132,6 +136,11 @@
         <div id="otherGrid" class="notes-grid" data-testid="other-grid" data-group="other"></div>
       </section>
 
+      <!-- 直式並排編輯區塊（桌面並排多欄，每欄可直接看字、編輯文字與原地換色） -->
+      <section id="columnsSection" class="columns-section hidden" aria-label="直式並排編輯檢視">
+        <div id="columnsBoard" class="columns-board" data-testid="columns-board"></div>
+      </section>
+
       <!-- 空狀態 -->
       <section id="emptyState" class="empty-state" aria-live="polite">
         <div class="empty-card">
@@ -170,9 +179,9 @@
           >
           <div class="editor-header-actions">
             <button id="editorPinBtn" type="button" class="chip-btn" aria-pressed="false" title="釘選置頂">📌 釘選</button>
-            <button id="editorCloseBtn" type="button" class="icon-btn editor-close-btn" data-testid="editor-close-btn" aria-label="關閉編輯並返回全部卡片" title="返回全部卡片（Esc）">
+            <button id="editorCloseBtn" type="button" class="icon-btn editor-close-btn" data-testid="editor-close-btn" aria-label="關閉編輯並返回總覽" title="返回總覽（Esc）">
               <span aria-hidden="true">✕</span>
-              <span class="editor-close-label">返回全部卡片</span>
+              <span id="editorCloseLabel" class="editor-close-label">返回全部卡片</span>
             </button>
           </div>
         </div>
@@ -240,6 +249,9 @@
             <span id="editorAutoSaveStatus" class="autosave-status" aria-live="polite">變更自動儲存</span>
             <button id="editorRetrySaveBtn" type="button" class="btn btn-danger-ghost btn-compact hidden" data-testid="editor-retry-save-btn">
               重試儲存
+            </button>
+            <button id="editorCopyBtn" type="button" class="btn btn-ghost" data-testid="editor-copy-btn" title="複製這則便箋的完整內容">
+              📋 複製
             </button>
             <button id="editorTelegramBtn" type="button" class="btn btn-secondary" data-testid="editor-telegram-btn">
               ✈ 傳到 TG
@@ -727,15 +739,15 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <!-- 固定順序載入本機腳本（完全相容 file:// 直開與離線 PWA；版本參數防快取混版） -->
-  <script src="vendor/jszip.min.js?v=1.3.1"></script>
-  <script src="js/config.js?v=1.3.1"></script>
-  <script src="js/domain.js?v=1.3.1"></script>
-  <script src="js/db.js?v=1.3.1"></script>
-  <script src="js/images.js?v=1.3.1"></script>
-  <script src="js/backup.js?v=1.3.1"></script>
-  <script src="js/folder-sync.js?v=1.3.1"></script>
-  <script src="js/telegram.js?v=1.3.1"></script>
-  <script src="js/lightbox.js?v=1.3.1"></script>
-  <script src="js/app.js?v=1.3.1"></script>
+  <script src="vendor/jszip.min.js?v=1.3.2"></script>
+  <script src="js/config.js?v=1.3.2"></script>
+  <script src="js/domain.js?v=1.3.2"></script>
+  <script src="js/db.js?v=1.3.2"></script>
+  <script src="js/images.js?v=1.3.2"></script>
+  <script src="js/backup.js?v=1.3.2"></script>
+  <script src="js/folder-sync.js?v=1.3.2"></script>
+  <script src="js/telegram.js?v=1.3.2"></script>
+  <script src="js/lightbox.js?v=1.3.2"></script>
+  <script src="js/app.js?v=1.3.2"></script>
 </body>
 </html>
