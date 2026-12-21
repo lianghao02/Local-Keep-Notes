@@ -842,19 +842,8 @@ body.is-editing-note .view-mode-switch {
 }
 
 /* ==========================================================================
-   桌面直式並排編輯檢視（滿寬 4～5 欄、各欄獨立上下捲動、原地文字編輯與換色）
+   桌面多欄緊湊瀑布並排檢視（4 欄自動依字數堆疊、無水平捲軸、右下角精巧新增鈕）
    ========================================================================== */
-body.is-columns-view:not(.is-editing-note) {
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-body.is-columns-view:not(.is-editing-note) .topbar {
-  flex-shrink: 0;
-}
-
 body.is-columns-view:not(.is-editing-note) .topbar-inner {
   max-width: none;
 }
@@ -862,85 +851,77 @@ body.is-columns-view:not(.is-editing-note) .topbar-inner {
 body.is-columns-view:not(.is-editing-note) .workspace {
   max-width: none;
   width: 100%;
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 10px 16px 96px;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-body.is-columns-view:not(.is-editing-note) .workspace-board-pane {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow-y: auto;
-  overflow-x: hidden;
+  padding: 12px 20px 44px;
 }
 
 body.is-columns-view:not(.is-editing-note) .filter-bar {
-  margin-bottom: 10px;
-  flex-shrink: 0;
+  margin-bottom: 12px;
 }
 
 body.is-columns-view:not(.is-editing-note) .filter-row {
   padding: 7px 12px;
 }
 
-body.is-columns-view:not(.is-editing-note) .folder-sync-banner,
-body.is-columns-view:not(.is-editing-note) .trash-banner {
-  margin-bottom: 10px;
-  flex-shrink: 0;
+/* 並排模式下，收合態底部新增列縮為右下角浮動膠囊鈕，釋放 80~90px 垂直閱讀空間 */
+body.is-columns-view:not(.is-editing-note):not(.is-composer-expanded) .composer-dock {
+  background: transparent;
+  padding: 0 22px 18px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+body.is-columns-view:not(.is-editing-note):not(.is-composer-expanded) .composer-card[data-expanded="false"] {
+  width: auto;
+  max-width: none;
+  margin: 0;
+  padding: 5px 6px;
+  border-radius: var(--series-radius-pill);
+  background: rgba(255, 253, 247, 0.94);
+  box-shadow: 0 4px 16px rgba(30, 41, 59, 0.2), 0 2px 0 var(--series-border-strong);
+}
+
+body.is-columns-view:not(.is-editing-note):not(.is-composer-expanded) .composer-card[data-expanded="false"] .composer-body-input,
+body.is-columns-view:not(.is-editing-note):not(.is-composer-expanded) .composer-card[data-expanded="false"] #composerQuickImageBtn {
+  display: none;
+}
+
+body.is-columns-view:not(.is-editing-note):not(.is-composer-expanded) .composer-card[data-expanded="false"] #composerExpandBtn {
+  border-radius: var(--series-radius-pill);
+  padding: 0 16px;
+  min-height: 36px;
 }
 
 .columns-section {
-  flex: 1 1 auto;
-  min-height: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.columns-group-wrap {
   display: flex;
   flex-direction: column;
 }
 
 .columns-board {
-  flex: 1 1 auto;
-  min-height: 0;
   display: flex;
   flex-direction: row;
-  align-items: stretch;
-  gap: 12px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding: 2px 8px 10px;
-  scrollbar-gutter: stable;
+  align-items: flex-start;
+  gap: 14px;
+  width: 100%;
 }
 
-.columns-board::-webkit-scrollbar {
-  height: 10px;
+.masonry-col {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
 }
 
-.columns-board::-webkit-scrollbar-track {
-  background: rgba(30, 41, 59, 0.08);
-  border-radius: 999px;
-}
-
-.columns-board::-webkit-scrollbar-thumb {
-  background: rgba(30, 41, 59, 0.36);
-  border-radius: 999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-
-.columns-board::-webkit-scrollbar-thumb:hover {
-  background: rgba(30, 41, 59, 0.56);
-  background-clip: content-box;
-}
-
-/* 1920px 顯示 5 欄並刻意於右側微露第 6 欄邊緣；1366~1600px 顯示 4 欄並微露第 5 欄邊緣 */
 .column-card {
   position: relative;
-  flex: 0 0 clamp(296px, calc((100% - 80px) / 5), 372px);
+  width: 100%;
   min-width: 0;
-  height: 100%;
   display: flex;
   flex-direction: column;
   border: var(--series-border-w) solid var(--series-border-strong);
@@ -948,12 +929,6 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
   box-shadow: var(--series-shadow-card);
   overflow: visible;
   transition: background-color 140ms ease, box-shadow 120ms ease, opacity 100ms ease;
-}
-
-@media (max-width: 1620px) {
-  .column-card {
-    flex: 0 0 clamp(284px, calc((100% - 68px) / 4), 372px);
-  }
 }
 
 .column-card.is-pinned {
@@ -978,49 +953,16 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
 }
 
 .column-card.drop-before {
-  box-shadow: -6px 0 0 var(--series-accent), var(--series-shadow-card);
+  box-shadow: 0 -5px 0 var(--series-accent), var(--series-shadow-card);
 }
 
 .column-card.drop-after {
-  box-shadow: 6px 0 0 var(--series-accent), var(--series-shadow-card);
+  box-shadow: 0 5px 0 var(--series-accent), var(--series-shadow-card);
 }
 
 .column-card.is-trashed {
   border-style: dashed;
   opacity: 0.92;
-}
-
-/* 已釘選與一般便箋直向視覺分隔線 */
-.columns-group-divider {
-  flex: 0 0 18px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  user-select: none;
-  pointer-events: none;
-  color: var(--series-muted);
-}
-
-.columns-group-divider::before,
-.columns-group-divider::after {
-  content: '';
-  flex: 1 1 auto;
-  width: 2px;
-  border-left: 2px dashed rgba(30, 41, 59, 0.24);
-}
-
-.columns-group-divider-label {
-  writing-mode: vertical-rl;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.12em;
-  color: var(--series-accent-deep);
-  background: rgba(255, 253, 247, 0.9);
-  border: 1px solid rgba(30, 41, 59, 0.2);
-  border-radius: var(--series-radius-pill);
-  padding: 6px 2px;
 }
 
 .column-card-header {
@@ -1029,7 +971,7 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 9px 10px 8px;
+  padding: 8px 10px 7px;
   border-bottom: 1.5px solid rgba(30, 41, 59, 0.14);
 }
 
@@ -1095,7 +1037,7 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
   gap: 5px;
 }
 
-/* 原地換色按鈕：淡白外框＋中央帶深框紙色實心點，在 7 種底色（含紙白）皆一眼可辨 */
+/* 原地換色按鈕：彩環外框＋中央當前紙色圓心，在紙白與各種紙色下皆一眼辨識為換色 */
 .column-color-btn {
   display: inline-flex;
   align-items: center;
@@ -1122,13 +1064,24 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
   box-shadow: 0 0 0 2px rgba(217, 119, 6, 0.25);
 }
 
+.column-color-ring {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  padding: 2.5px;
+  background: conic-gradient(#f59e0b, #fb7185, #a78bfa, #38bdf8, #34d399, #f59e0b);
+  box-shadow: 0 0 0 1px rgba(30, 41, 59, 0.28);
+}
+
 .column-color-dot {
   display: block;
-  width: 14px;
-  height: 14px;
+  width: 100%;
+  height: 100%;
   border-radius: 50%;
-  border: 1.5px solid var(--series-border-strong);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+  border: 1px solid rgba(30, 41, 59, 0.35);
 }
 
 .column-color-popover {
@@ -1218,24 +1171,42 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
 }
 
 .column-card-body {
-  flex: 1 1 auto;
-  min-height: 0;
+  position: relative;
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
+/* 長文下方尚有未捲出文字時，於底緣呈現柔和捲動提示陰影 */
+.column-card-body.has-more-below::after {
+  content: '↓ 下滑還有更多';
+  position: absolute;
+  left: 0;
+  right: 8px;
+  bottom: 0;
+  height: 28px;
+  padding: 0 12px 3px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: var(--series-accent-deep);
+  background: linear-gradient(to bottom, rgba(255, 253, 247, 0), rgba(30, 41, 59, 0.11));
+  pointer-events: none;
+}
+
 .column-body-input {
-  flex: 1 1 auto;
   width: 100%;
-  height: 100%;
+  min-height: 88px;
+  max-height: clamp(320px, 68dvh, 720px);
   border: none;
   background: transparent;
   font-family: inherit;
   font-size: 0.93rem;
-  line-height: 1.66;
+  line-height: 1.64;
   color: var(--series-ink);
-  padding: 11px 13px;
+  padding: 10px 13px;
   resize: none;
   overflow-y: auto;
   white-space: pre-wrap;
@@ -1252,23 +1223,23 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
 
 .column-body-input::-webkit-scrollbar,
 .column-checklist-scroll::-webkit-scrollbar {
-  width: 7px;
+  width: 8px;
 }
 
 .column-body-input::-webkit-scrollbar-thumb,
 .column-checklist-scroll::-webkit-scrollbar-thumb {
-  background: rgba(30, 41, 59, 0.32);
+  background: rgba(30, 41, 59, 0.36);
   border-radius: 999px;
 }
 
 .column-body-input::-webkit-scrollbar-thumb:hover,
 .column-checklist-scroll::-webkit-scrollbar-thumb:hover {
-  background: rgba(30, 41, 59, 0.5);
+  background: rgba(30, 41, 59, 0.56);
 }
 
 .column-checklist-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
+  min-height: 76px;
+  max-height: clamp(320px, 68dvh, 720px);
   overflow-y: auto;
   padding: 10px 12px;
   display: flex;
@@ -1353,9 +1324,10 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
   gap: 6px;
 }
 
+.column-footer-img-btn,
 .column-copy-btn {
   border: 1px solid rgba(30, 41, 59, 0.26);
-  background: rgba(255, 255, 255, 0.62);
+  background: rgba(255, 255, 255, 0.65);
   color: var(--series-ink);
   font-family: inherit;
   font-size: 0.74rem;
@@ -1366,6 +1338,7 @@ body.is-columns-view:not(.is-editing-note) .trash-banner {
   transition: background-color 100ms ease, border-color 100ms ease;
 }
 
+.column-footer-img-btn:hover,
 .column-copy-btn:hover {
   background: var(--series-gold-soft);
   border-color: var(--series-border-strong);

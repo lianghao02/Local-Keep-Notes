@@ -8,8 +8,8 @@
   <meta name="description" content="100% 本機離線圖文便箋手帳，支援剪貼簿貼圖、縮圖網格、大圖燈箱與 ZIP 完整備份">
   <title>本機便箋手帳</title>
   <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
-  <link rel="stylesheet" href="css/tokens.css?v=1.3.2">
-  <link rel="stylesheet" href="css/app.css?v=1.3.2">
+  <link rel="stylesheet" href="css/tokens.css?v=1.3.3">
+  <link rel="stylesheet" href="css/app.css?v=1.3.3">
 </head>
 <body>
   <!-- 頂部工具列 -->
@@ -136,9 +136,16 @@
         <div id="otherGrid" class="notes-grid" data-testid="other-grid" data-group="other"></div>
       </section>
 
-      <!-- 直式並排編輯區塊（桌面並排多欄，每欄可直接看字、編輯文字與原地換色） -->
-      <section id="columnsSection" class="columns-section hidden" aria-label="直式並排編輯檢視">
-        <div id="columnsBoard" class="columns-board" data-testid="columns-board"></div>
+      <!-- 直式並排編輯區塊（桌面多欄緊湊瀑布，短卡自動上下堆疊、原地編輯文字與換色） -->
+      <section id="columnsSection" class="columns-section hidden" aria-label="多欄並排編輯檢視">
+        <div id="columnsPinnedWrap" class="columns-group-wrap hidden">
+          <h2 class="section-label">📌 已釘選</h2>
+          <div id="columnsPinnedBoard" class="columns-board" data-testid="columns-pinned-board" data-group="pinned"></div>
+        </div>
+        <div id="columnsOtherWrap" class="columns-group-wrap hidden">
+          <h2 id="columnsOtherHeading" class="section-label hidden">其他便箋</h2>
+          <div id="columnsBoard" class="columns-board" data-testid="columns-board" data-group="other"></div>
+        </div>
       </section>
 
       <!-- 空狀態 -->
@@ -739,15 +746,15 @@
   <div id="toastContainer" class="toast-container" aria-live="polite"></div>
 
   <!-- 固定順序載入本機腳本（完全相容 file:// 直開與離線 PWA；版本參數防快取混版） -->
-  <script src="vendor/jszip.min.js?v=1.3.2"></script>
-  <script src="js/config.js?v=1.3.2"></script>
-  <script src="js/domain.js?v=1.3.2"></script>
-  <script src="js/db.js?v=1.3.2"></script>
-  <script src="js/images.js?v=1.3.2"></script>
-  <script src="js/backup.js?v=1.3.2"></script>
-  <script src="js/folder-sync.js?v=1.3.2"></script>
-  <script src="js/telegram.js?v=1.3.2"></script>
-  <script src="js/lightbox.js?v=1.3.2"></script>
-  <script src="js/app.js?v=1.3.2"></script>
+  <script src="vendor/jszip.min.js?v=1.3.3"></script>
+  <script src="js/config.js?v=1.3.3"></script>
+  <script src="js/domain.js?v=1.3.3"></script>
+  <script src="js/db.js?v=1.3.3"></script>
+  <script src="js/images.js?v=1.3.3"></script>
+  <script src="js/backup.js?v=1.3.3"></script>
+  <script src="js/folder-sync.js?v=1.3.3"></script>
+  <script src="js/telegram.js?v=1.3.3"></script>
+  <script src="js/lightbox.js?v=1.3.3"></script>
+  <script src="js/app.js?v=1.3.3"></script>
 </body>
 </html>

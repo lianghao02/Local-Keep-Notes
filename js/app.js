@@ -46,7 +46,8 @@
     notes: [],
     viewMode: loadSavedViewMode(), // 'grid' | 'columns'
     columnEdits: new Map(), // Map<noteId, { timer, statusTimer, isComposing, isSaving, pendingPatch, activePromise }>
-    columnsScrollState: { left: 0, innerTops: new Map() },
+    columnsScrollState: { pageY: 0, innerTops: new Map() },
+    lastMasonryColCount: 0,
     openColumnColorPopoverNoteId: null,
     columnDragFromHandleNoteId: null,
     columnDragSourceCard: null,
@@ -601,6 +602,7 @@
     state.composer.expanded = Boolean(expanded);
     const card = $('quickComposer');
     card.setAttribute('data-expanded', String(state.composer.expanded));
+    document.body.classList.toggle('is-composer-expanded', state.composer.expanded);
     if (state.composer.expanded) {
       renderComposerDraftUI();
     }
@@ -1451,10 +1453,92 @@
     return entry;
   }
 
+  function getMasonryColumnCount() {
+    const w = window.innerWidth || 1440;
+    if (w >= 1400) return 4;
+    if (w >= 1050) return 3;
+    return 2;
+  }
+
+  function estimateMasonryNoteHeight(note) {
+    const baseChrome = 96; // 標頭＋底列＋邊框間距
+    if (note.mode === 'checklist' && Array.isArray(note.checklist)) {
+      const count = Math.max(2, note.checklist.length);
+      return Math.min(560, baseChrome + count * 30 + 36);
+    }
+    const text = String(note.body || '');
+    const lines = text.split('\n');
+    let visualLines = 0;
+    for (const line of lines) {
+      visualLines += Math.max(1, Math.ceil(line.length / 24));
+    }
+    const clampedLines = Math.max(3, Math.min(24, visualLines));
+    return baseChrome + clampedLines * 24;
+  }
+
+  function updateColumnScrollHint(scroller) {
+    if (!scroller) return;
+    const bodyWrap = scroller.closest('.column-card-body');
+    if (!bodyWrap) return;
+    const hasOverflow = scroller.scrollHeight > scroller.clientHeight + 3;
+    const hasMoreBelow = hasOverflow && (scroller.scrollTop + scroller.clientHeight < scroller.scrollHeight - 4);
+    bodyWrap.classList.toggle('has-more-below', hasMoreBelow);
+  }
+
+  function autoResizeColumnTextarea(textarea) {
+    if (!textarea) return;
+    const prevTop = textarea.scrollTop;
+    textarea.style.height = 'auto';
+    const nextHeight = Math.max(88, textarea.scrollHeight);
+    textarea.style.height = nextHeight + 'px';
+    if (textarea.scrollTop !== prevTop) {
+      textarea.scrollTop = prevTop;
+    }
+    updateColumnScrollHint(textarea);
+  }
+
+  function syncAllColumnCardHeights() {
+    const section = $('columnsSection');
+    if (!section || section.classList.contains('hidden')) return;
+    section.querySelectorAll('.column-body-input').forEach((ta) => {
+      autoResizeColumnTextarea(ta);
+    });
+    section.querySelectorAll('.column-checklist-scroll').forEach((sc) => {
+      updateColumnScrollHint(sc);
+    });
+  }
+
+  function renderMasonryIntoContainer(containerEl, notes) {
+    const colCount = Math.min(Math.max(1, notes.length), getMasonryColumnCount());
+    const colEls = [];
+    const colHeights = [];
+    for (let i = 0; i < colCount; i += 1) {
+      const col = document.createElement('div');
+      col.className = 'masonry-col';
+      colEls.push(col);
+      colHeights.push(0);
+    }
+
+    for (const note of notes) {
+      let shortestIdx = 0;
+      for (let i = 1; i < colCount; i += 1) {
+        if (colHeights[i] < colHeights[shortestIdx]) {
+          shortestIdx = i;
+        }
+      }
+      colEls[shortestIdx].appendChild(buildColumnCardElement(note, notes.length));
+      colHeights[shortestIdx] += estimateMasonryNoteHeight(note);
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const col of colEls) frag.appendChild(col);
+    containerEl.appendChild(frag);
+  }
+
   function findColumnCardEl(noteId) {
-    const board = $('columnsBoard');
-    if (!board || !noteId) return null;
-    const cards = board.querySelectorAll('.column-card');
+    const section = $('columnsSection');
+    if (!section || !noteId) return null;
+    const cards = section.querySelectorAll('.column-card');
     for (const card of cards) {
       if (card.getAttribute('data-note-id') === noteId) return card;
     }
@@ -1486,11 +1570,13 @@
   }
 
   function captureColumnsScrollState() {
-    const columnsBoard = $('columnsBoard');
-    if (!columnsBoard || columnsBoard.children.length === 0) return;
-    state.columnsScrollState.left = columnsBoard.scrollLeft;
+    const section = $('columnsSection');
+    if (!section || section.classList.contains('hidden')) return;
+    const cards = section.querySelectorAll('.column-card');
+    if (cards.length === 0) return;
+    state.columnsScrollState.pageY = window.scrollY || 0;
     const map = new Map();
-    columnsBoard.querySelectorAll('.column-card').forEach((cardEl) => {
+    cards.forEach((cardEl) => {
       const nid = cardEl.getAttribute('data-note-id');
       const scroller = cardEl.querySelector('.column-body-input, .column-checklist-scroll');
       if (nid && scroller) {
@@ -1988,27 +2074,17 @@
       colorBtn.setAttribute('aria-expanded', 'false');
       colorBtn.title = '原地更換便箋紙色';
 
+      const colorRing = document.createElement('span');
+      colorRing.className = 'column-color-ring';
+      colorRing.setAttribute('aria-hidden', 'true');
+
       const colorDot = document.createElement('span');
       colorDot.className = 'column-color-dot';
       colorDot.setAttribute('data-note-color', note.color || 'paper');
-      colorDot.setAttribute('aria-hidden', 'true');
-      colorBtn.appendChild(colorDot);
+      colorRing.appendChild(colorDot);
+      colorBtn.appendChild(colorRing);
 
       actions.appendChild(colorBtn);
-    }
-
-    if (hasImages) {
-      const imgBtn = document.createElement('button');
-      imgBtn.type = 'button';
-      imgBtn.className = 'column-icon-btn';
-      imgBtn.setAttribute('data-action', 'preview-image');
-      imgBtn.setAttribute('data-note-id', note.id);
-      imgBtn.setAttribute('data-image-index', '0');
-      imgBtn.setAttribute('data-testid', 'column-img-btn');
-      imgBtn.setAttribute('aria-label', '檢視附圖（' + noteImages.length + ' 張）');
-      imgBtn.title = '點開大圖預覽（共 ' + noteImages.length + ' 張）';
-      imgBtn.textContent = '🖼 ' + noteImages.length;
-      actions.appendChild(imgBtn);
     }
 
     if (!isTrashed) {
@@ -2063,7 +2139,9 @@
     bodyWrap.className = 'column-card-body';
 
     if (note.mode === 'checklist') {
-      bodyWrap.appendChild(buildColumnChecklistBody(note, isTrashed));
+      const checklistScroll = buildColumnChecklistBody(note, isTrashed);
+      checklistScroll.addEventListener('scroll', () => updateColumnScrollHint(checklistScroll));
+      bodyWrap.appendChild(checklistScroll);
     } else {
       const textarea = document.createElement('textarea');
       textarea.className = 'column-body-input';
@@ -2072,14 +2150,17 @@
       textarea.readOnly = isTrashed;
       textarea.setAttribute('aria-label', '便箋內文：' + (note.title || '無標題便箋'));
       textarea.setAttribute('data-testid', 'column-body-input');
+      textarea.addEventListener('scroll', () => updateColumnScrollHint(textarea));
       if (!isTrashed) {
         const entry = getColumnEditEntry(note.id);
         textarea.addEventListener('compositionstart', () => { entry.isComposing = true; });
         textarea.addEventListener('compositionend', () => {
           entry.isComposing = false;
+          autoResizeColumnTextarea(textarea);
           scheduleColumnEditSave(note.id, { body: textarea.value }, { immediate: false });
         });
         textarea.addEventListener('input', () => {
+          autoResizeColumnTextarea(textarea);
           scheduleColumnEditSave(note.id, { body: textarea.value }, { immediate: false });
         });
       }
@@ -2130,6 +2211,20 @@
       statusEl.setAttribute('aria-live', 'polite');
       statusEl.setAttribute('data-testid', 'column-save-status');
       footerRight.appendChild(statusEl);
+
+      if (hasImages) {
+        const imgBtn = document.createElement('button');
+        imgBtn.type = 'button';
+        imgBtn.className = 'column-footer-img-btn';
+        imgBtn.setAttribute('data-action', 'preview-image');
+        imgBtn.setAttribute('data-note-id', note.id);
+        imgBtn.setAttribute('data-image-index', '0');
+        imgBtn.setAttribute('data-testid', 'column-img-btn');
+        imgBtn.setAttribute('aria-label', '檢視附圖（' + noteImages.length + ' 張）');
+        imgBtn.title = '點開大圖預覽（共 ' + noteImages.length + ' 張）';
+        imgBtn.textContent = '🖼 ' + noteImages.length;
+        footerRight.appendChild(imgBtn);
+      }
 
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
@@ -2205,6 +2300,10 @@
     const pinnedSection = $('pinnedSection');
     const otherSection = $('otherSection');
     const columnsSection = $('columnsSection');
+    const columnsPinnedWrap = $('columnsPinnedWrap');
+    const columnsPinnedBoard = $('columnsPinnedBoard');
+    const columnsOtherWrap = $('columnsOtherWrap');
+    const columnsOtherHeading = $('columnsOtherHeading');
     const pinnedGrid = $('pinnedGrid');
     const otherGrid = $('otherGrid');
     const columnsBoard = $('columnsBoard');
@@ -2221,6 +2320,7 @@
 
     pinnedGrid.textContent = '';
     otherGrid.textContent = '';
+    if (columnsPinnedBoard) columnsPinnedBoard.textContent = '';
     if (columnsBoard) columnsBoard.textContent = '';
 
     if (filtered.length === 0) {
@@ -2284,34 +2384,45 @@
       pinnedSection.classList.add('hidden');
       otherSection.classList.add('hidden');
       columnsSection.classList.remove('hidden');
+      state.lastMasonryColCount = getMasonryColumnCount();
 
-      const frag = document.createDocumentFragment();
-      for (const note of pinned) {
-        frag.appendChild(buildColumnCardElement(note, pinned.length));
+      if (columnsPinnedWrap && columnsPinnedBoard) {
+        if (pinned.length > 0) {
+          columnsPinnedWrap.classList.remove('hidden');
+          renderMasonryIntoContainer(columnsPinnedBoard, pinned);
+        } else {
+          columnsPinnedWrap.classList.add('hidden');
+        }
       }
-      if (pinned.length > 0 && others.length > 0) {
-        const divider = document.createElement('div');
-        divider.className = 'columns-group-divider';
-        divider.setAttribute('aria-hidden', 'true');
-        const label = document.createElement('span');
-        label.className = 'columns-group-divider-label';
-        label.textContent = '釘選｜其他';
-        divider.appendChild(label);
-        frag.appendChild(divider);
+
+      if (columnsOtherWrap) {
+        if (others.length > 0) {
+          columnsOtherWrap.classList.remove('hidden');
+          if (columnsOtherHeading) {
+            columnsOtherHeading.textContent = isTrashView ? '🗑 垃圾桶' : '其他便箋';
+            columnsOtherHeading.classList.toggle('hidden', !isTrashView && pinned.length === 0);
+          }
+          renderMasonryIntoContainer(columnsBoard, others);
+        } else {
+          columnsOtherWrap.classList.add('hidden');
+        }
       }
-      for (const note of others) {
-        frag.appendChild(buildColumnCardElement(note, others.length));
-      }
-      columnsBoard.appendChild(frag);
-      columnsBoard.scrollLeft = state.columnsScrollState.left || 0;
-      columnsBoard.querySelectorAll('.column-card').forEach((cardEl) => {
+
+      // 依各卡實際字數自動貼合高度並更新長文捲動漸層提示，再還原捲動位置
+      syncAllColumnCardHeights();
+      columnsSection.querySelectorAll('.column-card').forEach((cardEl) => {
         const nid = cardEl.getAttribute('data-note-id');
         const savedTop = nid ? state.columnsScrollState.innerTops.get(nid) : undefined;
-        if (typeof savedTop === 'number' && savedTop > 0) {
-          const scroller = cardEl.querySelector('.column-body-input, .column-checklist-scroll');
-          if (scroller) scroller.scrollTop = savedTop;
+        const scroller = cardEl.querySelector('.column-body-input, .column-checklist-scroll');
+        if (scroller && typeof savedTop === 'number' && savedTop > 0) {
+          scroller.scrollTop = savedTop;
+          updateColumnScrollHint(scroller);
         }
       });
+      if (state.columnsScrollState.pageY > 0) {
+        window.scrollTo(0, state.columnsScrollState.pageY);
+      }
+      requestAnimationFrame(() => syncAllColumnCardHeights());
       hydrateVisibleCardThumbs([], seq);
       return;
     }
@@ -4652,8 +4763,8 @@
     bindGridReorder($('pinnedGrid'));
     bindGridReorder($('otherGrid'));
 
-    // 直式並排編輯區塊事件委派（原地換色、附圖燈箱、複製、展開大編輯器、垃圾桶操作、僅限把手拖曳排序與橫向滾輪）
-    const columnsBoardEl = $('columnsBoard');
+    // 多欄緊湊瀑布並排編輯區塊事件委派（涵蓋已釘選與其他兩組瀑布容器）
+    const columnsBoardEl = $('columnsSection');
     if (columnsBoardEl) {
       // 點回直欄編輯時，若底部快速新增列為展開狀態，自動收合定案草稿避免遮擋畫面與衝突
       columnsBoardEl.addEventListener('focusin', (event) => {
@@ -4812,7 +4923,7 @@
         event.preventDefault();
         if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
         const rect = targetCard.getBoundingClientRect();
-        const insertAfter = event.clientX > rect.left + rect.width / 2;
+        const insertAfter = event.clientY > rect.top + rect.height / 2;
         clearColumnDropIndicators();
         targetCard.classList.add(insertAfter ? 'drop-after' : 'drop-before');
       });
@@ -4862,24 +4973,6 @@
       columnsBoardEl.addEventListener('dragend', () => {
         resetColumnDragState();
       });
-
-      // 當文字框無垂直捲動溢出、位於標題空白區、或按住 Shift 時，滾輪自動轉為順暢橫移
-      columnsBoardEl.addEventListener('wheel', (event) => {
-        if (columnsBoardEl.scrollWidth <= columnsBoardEl.clientWidth) return;
-        const inVerticalScroller = event.target.closest('.column-body-input, .column-checklist-scroll');
-        const canScrollY = Boolean(
-          inVerticalScroller && inVerticalScroller.scrollHeight > inVerticalScroller.clientHeight + 1
-        );
-        if (event.shiftKey || !canScrollY) {
-          if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
-            event.preventDefault();
-            let deltaPx = event.deltaY;
-            if (event.deltaMode === 1) deltaPx *= 32;
-            else if (event.deltaMode === 2) deltaPx *= Math.max(240, columnsBoardEl.clientWidth * 0.8);
-            columnsBoardEl.scrollLeft += deltaPx;
-          }
-        }
-      }, { passive: false });
     }
 
     // 點擊外部自動收合直式原地換色色盤
@@ -5112,9 +5205,21 @@
       }
     }
 
+    let masonryResizeTimer = null;
     window.addEventListener('resize', () => {
       if (isEditorOpen()) {
         autoResizeEditorBody();
+      } else if (isColumnsViewActive()) {
+        if (masonryResizeTimer) clearTimeout(masonryResizeTimer);
+        masonryResizeTimer = setTimeout(() => {
+          masonryResizeTimer = null;
+          if (!isColumnsViewActive()) return;
+          if (getMasonryColumnCount() !== state.lastMasonryColCount) {
+            flushAllColumnEdits().then(() => renderNotesBoard());
+          } else {
+            syncAllColumnCardHeights();
+          }
+        }, 120);
       }
     });
 

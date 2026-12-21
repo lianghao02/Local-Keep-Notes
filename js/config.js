@@ -7,7 +7,7 @@
   const CONFIG = Object.freeze({
     APP_ID: 'LocalKeepNotes',
     APP_NAME: '本機便箋手帳',
-    APP_VERSION: '1.3.2',
+    APP_VERSION: '1.3.3',
     SCHEMA_VERSION: 1,
 
     DB_NAME: 'LocalKeepNotesDB',

@@ -1,4 +1,4 @@
-# 本機便箋手帳 v1.3.2（23_Local-Keep-Notes）
+# 本機便箋手帳 v1.3.3（23_Local-Keep-Notes）
 
 本機優先的圖文便箋工具，使用純 HTML、CSS、Vanilla JS，不依賴外部 CDN 或後端伺服器。文字與圖片預設保存在目前瀏覽器，並可綁定本機資料夾即時落盤備援；主動轉傳時才將選定便箋送往 Telegram。
 
